@@ -172,6 +172,8 @@ release version_or_bump:
     branch=$(git branch --show-current)
     [ "$branch" = main ] || { echo "Release from main (this is '$branch')." >&2; exit 1; }
     [ -z "$(git status --porcelain)" ] || { echo "Commit or stash these first:" >&2; git status --short >&2; exit 1; }
+    # It opens the release's pull request with gh: refused now, not after the commit and the push.
+    gh auth status >/dev/null 2>&1 || { echo "gh isn't installed or isn't logged in (gh auth login): the release opens its pull request with it." >&2; exit 1; }
     # From what's on GitHub's main, not a stale or ahead-of-it local copy.
     git fetch -q origin main
     [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] \
@@ -180,8 +182,8 @@ release version_or_bump:
     # menu bar pictures.
     paths=(package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock CHANGELOG.md .changes docs/img)
     # Checks everything before writing anything; given the version the files already say (with its
-    # CHANGELOG section and nothing in .changes/), it changes nothing, and this only tags. First, so
-    # a release it refuses is refused in a second, not after the redraw below.
+    # CHANGELOG section and nothing in .changes/), it changes nothing, leaving only the tag
+    # (release-tag). First, so a release it refuses is refused in a second, not after the redraw.
     version=$(node tools/changes.mjs prepare "{{version_or_bump}}" "$(date +%F)")
     # The README's menu bar pictures are committed, and only a Mac can draw them (CoreText): redrawn
     # here so a release never ships with last release's popover. The page screenshots need nothing:
@@ -200,14 +202,22 @@ release version_or_bump:
       echo "No dev box (fy) here: the README's Linux menu bar pictures aren't redrawn. Run just readme-menubar-linux where there is one if the popover or the items changed." >&2
     fi
     if [ -z "$(git status --porcelain)" ]; then
-      echo "main says v$version already, with its notes: nothing to merge. Tag it with: just release-tag"
-      exit 0
+      # release-tag tags main's `Release v<version>` commit, which a version bumped by hand hasn't.
+      if git log origin/main --format='%H %s' | node tools/changes.mjs release-commit "$version" >/dev/null 2>&1; then
+        echo "main says v$version already, with its notes: nothing to merge. Tag it with: just release-tag"
+        exit 0
+      fi
+      echo "main says v$version already, with its notes, but no commit on it is 'Release v$version' for just release-tag to find (bumped by hand?)." >&2
+      echo "Tag the commit that bumped it yourself; the pre-push hook checks it: git tag -a v$version -m 'Release v$version' <commit> && git push origin v$version" >&2
+      exit 1
     fi
     # Through a pull request, as main takes nothing else; its title tells the review bots to skip
     # it (a bump and the notes already reviewed as fragments). Squashed, main's commit keeps the
     # commit's subject, `Release v<version> (#N)`, which release-tag looks for.
     branch="release/v$version"
     git switch -q -c "$branch"
+    # Stopped from here on (a push or gh refused), say how to take back what's done so far.
+    trap 'echo "Stopped on $branch. To take it back: git switch main && git branch -D $branch$(git rev-parse -q --verify "refs/remotes/origin/$branch" >/dev/null && echo " && git push origin --delete $branch"), then just release again." >&2' ERR
     git add -A -- "${paths[@]}"
     git diff --cached --stat
     git commit -qm "Release v$version"
@@ -224,7 +234,10 @@ release-tag:
     git fetch -q --tags origin main
     version=$(git show origin/main:package.json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8")).version')
     tag="v$version"
-    if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then echo "$tag is tagged already." >&2; exit 1; fi
+    if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+      echo "main says $version, and $tag is tagged already: is the new release's pull request (just release) merged yet?" >&2
+      exit 1
+    fi
     # The commit main squashed the release's pull request into, not main's newest: whatever merged
     # since isn't in its notes.
     sha=$(git log origin/main --format='%H %s' | node tools/changes.mjs release-commit "$version")
