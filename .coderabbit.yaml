@@ -1,0 +1,9 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# Everything else as CodeRabbit's defaults.
+reviews:
+  auto_review:
+    enabled: true
+    # As the Claude review (claude-pr-review.yml): `just release` titles its pull request so, a
+    # version bump and the changelog folded from fragments already reviewed.
+    ignore_title_keywords:
+      - '[skip-review]'

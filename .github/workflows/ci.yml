@@ -28,6 +28,8 @@ env:
     libssl-dev build-essential file just
 
 jobs:
+  # The jobs' names are main's required checks (DEVELOPMENT.md, Work on it): renaming one, or
+  # adding a guest, means changing the ruleset too.
   check:
     name: check + headless app
     runs-on: ubuntu-26.04
