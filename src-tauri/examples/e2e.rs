@@ -916,8 +916,10 @@ async fn check_collector(ctx: &mut Ctx) -> Vec<Outcome> {
     let collector = Collector::new(store, Retention::default());
     collector.start();
     let up: Vec<&'static str> = ctx.selected.iter().copied().filter(|vm| ctx.up.contains_key(vm)).collect();
-    // Settled: a supported guest has containers with rates; the refused one has VM metrics and its
+    // Settled: a supported guest has containers with rates, and the store its OOM kill (read from
+    // the journal by a task of its own, not with the rates); the refused one has VM metrics and its
     // podman error.
+    let oom_since = &ctx.oom_since;
     let settled = poll(Duration::from_secs(40), Duration::from_secs(1), || {
         let snap = collector.snapshot();
         let ok = up.iter().all(|&vm| {
@@ -925,7 +927,12 @@ async fn check_collector(ctx: &mut Ctx) -> Vec<Outcome> {
                 v.instance.name == vm
                     && v.latest.contains_key("cpu_mc")
                     && if SUPPORTED.contains(&vm) {
-                        v.podman_error.is_none() && v.containers.iter().any(|c| c.latest.contains_key("net_rx_bps"))
+                        v.podman_error.is_none()
+                            && v.containers.iter().any(|c| c.latest.contains_key("net_rx_bps"))
+                            && collector
+                                .store()
+                                .oom_events(Some(vm), oom_since.get(vm).copied().unwrap_or(0), now_ms(), 10)
+                                .is_ok_and(|events| events.iter().any(|r| r.event.source == oom::Source::Kernel))
                     } else {
                         v.podman_error.is_some()
                     }
