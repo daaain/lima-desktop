@@ -17,7 +17,7 @@ export interface LogLine {
   /** Unix ms; null for a line without a time (an older backend, or a line podman didn't stamp). */
   at: number | null;
   /** How many ms after `at` it could have been written, where its stamp is coarser than a ms: 999
-   * for one to the second, as podman 5 stamps them (`pageUntil`). */
+   * for one to the second, as podman 5.0–5.7 stamps them (`pageUntil`). */
   span?: number;
   text: string;
   /** Null for a TTY container's, whose output is one stream. */
@@ -51,14 +51,14 @@ export const plainText = (line: string) =>
   bidiVisible(line.replace(ESCAPES, '').replace(/[\r\n]+$/, '').replace(/[\r\n]+/g, ' ').replace(CONTROLS, ''));
 
 // At most how many ms a stamp could stand for past its own, by how many digits its fraction has:
-// none (to the second, as podman 5 writes them), one or two; to the ms or finer, none. At most: a
+// none (to the second, as podman 5.0–5.7 writes them), one or two; to the ms or finer, none. At most: a
 // stamp to the nanosecond whose trailing zeros were trimmed (`.5Z`) reads as coarser than it is,
 // which only asks a page past lines already held, and `withoutOverlap` drops those.
 const SPAN = [999, 99, 9];
 
 /**
  * The time to fetch an earlier page up to: the end of what the oldest held line's stamp could stand
- * for. podman 5 stamps lines to the second, so asking only up to the stamp itself would leave out
+ * for. podman 5.0–5.7 stamps lines to the second, so asking only up to the stamp itself would leave out
  * that second's lines written before the oldest held, and no later page would reach them. What the
  * page repeats of lines held, `withoutOverlap` drops.
  */
@@ -338,7 +338,7 @@ function lastFound(run: number[], seq: number[]): number {
  * held line's stamp could stand for (`pageUntil`: its millisecond, or its whole second where podman
  * stamps to the second), which podman sends whole (`podman::logs_path`), so its lines stamped from
  * there on are the held lines of that stretch, those of it written before them, and, when every
- * line held is of it (podman 5 stamps to the second, and a busy guest writes more in one than a
+ * line held is of it (podman 5.0–5.7 stamps to the second, and a busy guest writes more in one than a
  * fetch holds), what the guest wrote after them. The held lines of the stretch are one run in the
  * log, so the page is cut where it has that run: lines can share a stamp and read alike (a repeated
  * message), and only the run as a whole places them. Should the page have it twice, the cut is
@@ -426,7 +426,7 @@ export interface Held {
   tooMuch?: boolean;
   /** Set once earlier lines were fetched: the oldest held line's time, whether there may be more
    * before it, whether the view holds as much as it will, and whether the last page brought
-   * nothing new (`stuck`: more lines on one stamp, a millisecond or podman 5's whole second, than
+   * nothing new (`stuck`: more lines on one stamp, a millisecond or podman 5.0–5.7's whole second, than
    * a fetch holds, so none can reach past them). */
   paged?: { from: number | null; more: boolean; full: boolean; stuck?: boolean };
   /** For saying the day only where it isn't today. */
