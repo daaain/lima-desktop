@@ -198,7 +198,7 @@ describe('paging back', () => {
   const texts = (ls: LogLine[]) => ls.map((x) => `${x.at! - at0}:${x.text}${x.stream === 'stderr' ? '!' : ''}`);
 
   it("asks up to the end of what the oldest held line's time could stand for", () => {
-    // podman 6 stamps to the nanosecond; podman 5 to the second (RFC 3339 without a fraction), so a
+    // podman 5.8 and later stamp to the nanosecond; 5.0–5.7 to the second (RFC 3339 without a fraction), so a
     // line stamped 14:00:01 was written any time in that second.
     const [whole, tenths, ms, ns] = logLines(raw(
       '2026-11-10T14:00:01Z a\n2026-11-10T14:00:01.5Z b\n2026-11-10T14:00:01.123Z c\n2026-11-10T14:00:01.123456789Z d',
@@ -209,7 +209,7 @@ describe('paging back', () => {
   });
 
   it('pages back through a log stamped to the second without a gap or a repeat', () => {
-    // podman 5's log: each line's real time precise, its stamp cut to the second, and `until`
+    // podman 5.0–5.7's log: each line's real time precise, its stamp cut to the second, and `until`
     // applied to the real time. Three lines a second, a page of five: the oldest held line's
     // second has a line before it that the newest page didn't reach.
     const base = Date.UTC(2026, 10, 10, 14, 0);
@@ -251,7 +251,7 @@ describe('paging back', () => {
   });
 
   it('leaves out what was written after the lines held, when all of them share the stamp the page reaches', () => {
-    // podman 5 stamps to the second: every line held is of second 2, the page is asked up to its
+    // podman 5.0–5.7 stamps to the second: every line held is of second 2, the page is asked up to its
     // end, and the guest wrote on in that second after the lines held were fetched.
     const held = [l(2, 'a'), l(2, 'b')];
     const page = [l(1, 'x'), l(2, 'early'), l(2, 'a'), l(2, 'b'), l(2, 'later'), l(2, 'a')];
