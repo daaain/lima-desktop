@@ -2888,6 +2888,11 @@ test("A line opens from a button that is its whole left side, named by what's th
   // As wide as the column of names, and as tall as the name and image in it.
   const [o, n, s] = await Promise.all([opener.boundingBox(), line.locator('.name').boundingBox(), line.locator('.second').boundingBox()]);
   assert.ok(o.y <= n.y && o.y + o.height >= s.y + s.height, 'it holds the name and the image');
+  const reaches = await opener.evaluate((el) => {
+    const gap = parseFloat(getComputedStyle(el.parentElement).columnGap);
+    return Math.abs(el.getBoundingClientRect().right + gap - el.nextElementSibling.getBoundingClientRect().left);
+  });
+  assert.ok(o.x <= n.x && reaches < 1, `it fills the column of names, up to the next column (${reaches}px short)`);
   await opener.focus();
   await page.keyboard.press('Enter');
   await page.locator('section.detail').waitFor();

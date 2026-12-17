@@ -79,8 +79,8 @@
   .openable { cursor: pointer; }
   .openable:hover { background: var(--wash); }
   /* The name and what it is as they were, a button only in what it does. */
-  .who { all: unset; display: grid; gap: 0.1rem; min-width: 0; }
-  button.who { cursor: pointer; }
+  .who { display: grid; gap: 0.1rem; min-width: 0; }
+  button.who { all: unset; display: grid; gap: 0.1rem; min-width: 0; cursor: pointer; }
   button.who:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .name { font-size: 1.25rem; font-weight: 600; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .name :global(.from) { color: var(--muted); font-weight: 400; }
