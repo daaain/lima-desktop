@@ -74,7 +74,7 @@ Passing: every line, fill and dashed full-scale line against its ground; text th
 ## Proposed order of work
 
 1. **Small, independent fixes** (**done**, but for the focus cases still open under 2): the `aria-description` bug; focus kept or returned (disabled-while-working → `aria-disabled` or keep focus; close → back to the opener; Files steps); detail tabs' selected state; popover tabs' arrow keys; OOM rows reachable; scroll boxes focusable; searches labelled; action buttons name their target.
-2. **Rows as disclosures** (**done**): the line's opener a real button, actions outside it. Unblocks the chart decision below.
+2. **Rows as disclosures** (**done**): the line's opener a real button, actions outside it. On a VM's page, where the line under a container's name is what it's doing now (pids and traffic, new each sample), the button is named by the name alone and described by that, so its name doesn't change under a screen reader. Unblocks the chart decision below.
 3. **Tooltips on `:focus-visible`,** anchored to the element, Escape to dismiss; disabled reasons said where a keyboard reaches them.
 4. **Charts:** summaries in the label on lines and headings; the keyboard convention (focusable, arrows between columns, Home/End, card shown and read through a polite live region) where the full chart is: the VM page and a container's detail (uPlot), and Sketch/MemoryShare wherever they have no detail behind them (project heading).
 5. **Hover-linked highlights:** capacity blocks and popover rows ↔ bands get a focus equivalent.

@@ -31,6 +31,9 @@
 
   const l = $derived(c.latest);
   const running = $derived(c.state === 'running');
+  // The second line shows what it's doing now (pids and traffic), not the image.
+  const busy = $derived(second === 'activity' && running);
+  const uid = $props.id();
   const memory = $derived(rowMemory(l, { vmMemory, over: range.key, history: band(history, 'mem'), startedAt: c.startedAt, now }));
   const oom = $derived(l.oom_kills ?? 0);
 </script>
@@ -40,10 +43,13 @@
      the line as any other. Its actions are beside it, not in it. -->
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
 <div class="line num" class:off={!running} onclick={onselect}>
-  <button class="who" aria-expanded={selected} aria-controls={selected ? controls : undefined}>
-    <span class="name serif" title={visible(c.name)}><bdi>{visible(c.composeService ?? c.name)}</bdi>{#if oom > 0}<span class="badge alert" title="Processes killed for running out of memory since it started">{oom} OOM</span>{/if}</span>
-    <span class="second" title={visible(second === 'image' ? c.image : c.name)}>
-      {#if second === 'image' || !running}<bdi>{visible(c.image)}</bdi>{:else}{l.pids ?? '–'} pids · net {rate(l.net_rx_bps)} in, {rate(l.net_tx_bps)} out{/if}
+  <!-- Where the second line is what it's doing now, which changes every sample, the button is named
+       by the name alone and described by that, so a screen reader isn't given a new name each poll. -->
+  <button class="who" aria-expanded={selected} aria-controls={selected ? controls : undefined}
+    aria-labelledby={busy ? `${uid}-name` : undefined} aria-describedby={busy ? `${uid}-second` : undefined}>
+    <span class="name serif" id="{uid}-name" title={visible(c.name)}><bdi>{visible(c.composeService ?? c.name)}</bdi>{#if oom > 0}<span class="badge alert" title="Processes killed for running out of memory since it started">{oom} OOM</span>{/if}</span>
+    <span class="second" id="{uid}-second" title={visible(second === 'image' ? c.image : c.name)}>
+      {#if !busy}<bdi>{visible(c.image)}</bdi>{:else}{l.pids ?? '–'} pids · net {rate(l.net_rx_bps)} in, {rate(l.net_tx_bps)} out{/if}
     </span>
   </button>
   {#if running}

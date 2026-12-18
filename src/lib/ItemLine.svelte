@@ -98,7 +98,8 @@
   .acts button { height: 1.9rem; padding: 0 0.8rem; font-size: 0.82rem; }
   @media (max-width: 860px) {
     .line { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); row-gap: 0.5rem; }
-    .who { grid-column: 1 / -1; }
+    /* button.who too: its `all: unset` is the more specific, and would put back `grid-column: auto`. */
+    .who, button.who { grid-column: 1 / -1; }
     .acts { justify-content: flex-start; }
   }
 </style>

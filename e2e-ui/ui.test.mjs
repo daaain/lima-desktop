@@ -2913,3 +2913,32 @@ test("A line opens from a button that is its whole left side, named by what's th
   assert.deepEqual(errors, []);
   await close();
 });
+
+test("On a narrow window an image's opener still spans its line, as a line that doesn't open does", async () => {
+  const { page, errors, close } = await open('/images', { width: 700 });
+  const image = page.locator('.line', { has: page.locator('button.who') }).first();
+  const [line, opener] = await Promise.all([image.boundingBox(), image.locator('button.who').boundingBox()]);
+  assert.ok(Math.abs(line.width - opener.width) < 1, `the opener is ${opener.width}px of the line's ${line.width}px`);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("On a VM's page a container's opener is named by its name alone; what it's doing now, which changes each sample, describes it", async () => {
+  const { page, errors, close } = await open('/vm/harbor', { height: 1400 });
+  const line = page.locator('.line', { has: page.locator('.second', { hasText: 'pids' }) }).first();
+  await line.waitFor();
+  const opener = line.locator('button.who');
+  const [name, second] = await Promise.all([line.locator('.name'), line.locator('.second')].map((l) => l.evaluate((el) => el.id)));
+  assert.ok(name && second, 'the name and the activity have ids');
+  assert.equal(await opener.getAttribute('aria-labelledby'), name);
+  assert.equal(await opener.getAttribute('aria-describedby'), second);
+  const said = (await line.locator('.name').innerText()).replace(/\s+/g, ' ').trim();
+  assert.equal(await line.getByRole('button', { name: said, exact: true }).count(), 1, `its button is named "${said}", without its activity`);
+  // On the containers page the image is part of the name, as it doesn't change.
+  await page.goto(`${base}/containers`);
+  const listed = page.locator('.line', { has: page.locator('.name', { hasText: /^frontend/ }) }).first().locator('button.who');
+  assert.equal(await listed.getAttribute('aria-labelledby'), null);
+  assert.equal(await listed.getAttribute('aria-describedby'), null);
+  assert.deepEqual(errors, []);
+  await close();
+});
