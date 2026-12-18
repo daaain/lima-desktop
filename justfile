@@ -208,7 +208,7 @@ release version_or_bump:
         exit 0
       fi
       echo "main says v$version already, with its notes, but no commit on it is 'Release v$version' for just release-tag to find (bumped by hand?)." >&2
-      echo "Tag the commit that bumped it yourself; the pre-push hook checks it: git tag -a v$version -m 'Release v$version' <commit> && git push origin v$version" >&2
+      echo "Tag the commit that bumped it yourself; the pre-push hook checks it: git tag -a v$version -m 'Release v$version' <commit> && { git push origin v$version || git tag -d v$version; }" >&2
       exit 1
     fi
     # Through a pull request, as main takes nothing else; its title tells the review bots to skip
