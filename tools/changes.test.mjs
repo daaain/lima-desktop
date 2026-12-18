@@ -21,6 +21,7 @@ import {
   setCargoLock,
   prepare,
   summaryNudge,
+  releaseCommit,
 } from './changes.mjs';
 
 const fragment = (section, bump, body) => `---\nsection: ${section}\nbump: ${bump}\n---\n\n${body}\n`;
@@ -352,4 +353,24 @@ test('a version already in the files and the changelog, but not tagged, is only 
   // A keyword would step past it.
   assert.throws(() => prepare('patch', '2026-11-17', { cwd: dir, warn: quiet }), /nothing to release/);
   assert.ok(existsSync(join(dir, 'CHANGELOG.md')));
+});
+
+test("the commit to tag is main's newest that says it's the release, as squashed from its pull request", () => {
+  const log = [
+    'c3 Logs: a later fix (#52)',
+    'c2 Release v0.6.0 (#51)',
+    'c1 Release v0.5.0 (#44)',
+    'c0 Release v0.6.0 refused, notes only',
+  ].join('\n');
+  assert.equal(releaseCommit(log, '0.6.0'), 'c2');
+  assert.equal(releaseCommit(log, '0.5.0'), 'c1');
+  // Its PR's title, where the squash took that and not the commit's.
+  assert.equal(releaseCommit('c9 Release v0.6.0 [skip-review] (#51)', '0.6.0'), 'c9');
+  // From before releases went through a PR.
+  assert.equal(releaseCommit('c8 Release v0.4.0', '0.4.0'), 'c8');
+});
+
+test('no commit says the release: none to tag, and a version is matched whole', () => {
+  assert.equal(releaseCommit('c1 Release v0.6.01 (#51)\nc0 Release v0.6.0.1 (#50)\nc2 Release v0x6x0 (#49)', '0.6.0'), null);
+  assert.equal(releaseCommit('', '0.6.0'), null);
 });

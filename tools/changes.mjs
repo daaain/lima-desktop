@@ -290,6 +290,19 @@ export function prepare(target, date, { cwd = '.', warn = (m) => console.error(m
   return version;
 }
 
+/** The commit to tag as `version`: of `log` (`git log --format='%H %s'`, newest first), the newest
+ * whose subject says it's that release, as main has it once its pull request is squashed
+ * (`Release v0.6.0 (#51)`, the PR's `[skip-review]` with it where the squash took the PR's title);
+ * null where none does. */
+export function releaseCommit(log, version) {
+  const subject = new RegExp(`^(\\S+) Release v${version.replaceAll('.', '\\.')}( \\[skip-review\\])?( \\(#\\d+\\))?$`);
+  for (const line of log.split('\n')) {
+    const m = subject.exec(line);
+    if (m) return m[1];
+  }
+  return null;
+}
+
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
   const [cmd, ...args] = process.argv.slice(2);
   try {
@@ -300,10 +313,14 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
       console.log(prepare(args[0], args[1]));
     } else if (cmd === 'notes' && args.length === 1) {
       process.stdout.write(notes(readFileSync('CHANGELOG.md', 'utf8'), args[0]));
+    } else if (cmd === 'release-commit' && args.length === 1) {
+      const sha = releaseCommit(readFileSync(0, 'utf8'), args[0]);
+      if (!sha) throw new ChangesError(`no commit says it's release v${args[0]}: merge its pull request (just release) first`);
+      console.log(sha);
     } else if (cmd === 'pending' && !args.length) {
       process.stdout.write(pending(inMergeOrder('.', load())));
     } else {
-      console.error('usage: node tools/changes.mjs check | prepare <X.Y.Z|patch|minor|major> <YYYY-MM-DD> | notes <X.Y.Z> | pending');
+      console.error("usage: node tools/changes.mjs check | prepare <X.Y.Z|patch|minor|major> <YYYY-MM-DD> | notes <X.Y.Z> | pending | release-commit <X.Y.Z> < git log --format='%H %s'");
       process.exit(2);
     }
   } catch (e) {
