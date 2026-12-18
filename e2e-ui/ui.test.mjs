@@ -2934,6 +2934,12 @@ test("On a VM's page a container's opener is named by its name alone; what it's 
   assert.equal(await opener.getAttribute('aria-describedby'), second);
   const said = (await line.locator('.name').innerText()).replace(/\s+/g, ' ').trim();
   assert.equal(await line.getByRole('button', { name: said, exact: true }).count(), 1, `its button is named "${said}", without its activity`);
+  // A stopped one's second line is its image, and so is what hovering it says.
+  await page.goto(`${base}/vm/quill`);
+  const stopped = page.locator('.line.off', { has: page.locator('.name', { hasText: 'wasm-build' }) });
+  await stopped.waitFor();
+  const image = (await stopped.locator('.second').innerText()).trim();
+  assert.equal(await stopped.locator('.second').getAttribute('title'), image);
   // On the containers page the image is part of the name, as it doesn't change.
   await page.goto(`${base}/containers`);
   const listed = page.locator('.line', { has: page.locator('.name', { hasText: /^frontend/ }) }).first().locator('button.who');

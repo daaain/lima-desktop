@@ -48,7 +48,7 @@
   <button class="who" aria-expanded={selected} aria-controls={selected ? controls : undefined}
     aria-labelledby={busy ? `${uid}-name` : undefined} aria-describedby={busy ? `${uid}-second` : undefined}>
     <span class="name serif" id="{uid}-name" title={visible(c.name)}><bdi>{visible(c.composeService ?? c.name)}</bdi>{#if oom > 0}<span class="badge alert" title="Processes killed for running out of memory since it started">{oom} OOM</span>{/if}</span>
-    <span class="second" id="{uid}-second" title={visible(second === 'image' ? c.image : c.name)}>
+    <span class="second" id="{uid}-second" title={visible(busy ? c.name : c.image)}>
       {#if !busy}<bdi>{visible(c.image)}</bdi>{:else}{l.pids ?? '–'} pids · net {rate(l.net_rx_bps)} in, {rate(l.net_tx_bps)} out{/if}
     </span>
   </button>
