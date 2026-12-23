@@ -1996,6 +1996,29 @@ test("A headline that names a guest's compose project spells out what would turn
   }
 });
 
+test("A click on a volume's line opens it, though the sizes come in while the mouse is down", async () => {
+  // Sizes re-sort the lines and draw a bar for "not measured": done under a press, no line gets the click.
+  for (const part of ['.name', '.unmeasured', '.users']) {
+    const { page, errors, close } = await open('/volumes', {
+      init: () => {
+        const go = new Promise((r) => { window.__land = r; });
+        window.__fakeAnswer = async (cmd, args, answer) => { if (cmd === 'system_df') await go; return answer; };
+      },
+    });
+    const line = page.locator('.line', { has: page.locator('.name', { hasText: /^atlas_pgdata$/ }) }).first();
+    await line.locator(part).hover();
+    await page.mouse.down();
+    await page.evaluate(() => window.__land());
+    await page.waitForTimeout(150);
+    await page.mouse.up();
+    await page.locator('section.detail', { hasText: 'pg_wal/' }).waitFor({ timeout: 5000 }).catch(() => assert.fail(`a press on its ${part} opened nothing`));
+    // And the sizes are in, now that it's let go.
+    await line.locator('.drawn').waitFor();
+    assert.deepEqual(errors, []);
+    await close();
+  }
+});
+
 test('Images and Volumes open on what was already fetched', async () => {
   const { page, errors, close } = await open('/');
   await page.locator('article').first().waitFor();
