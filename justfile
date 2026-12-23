@@ -84,7 +84,7 @@ e2e-clean:
 # The built UI in a real browser against the fake backend (e2e-ui/): what each page says, in light and dark; screenshots into .snapshots/ui/ (CI publishes them for the README)
 ui-e2e:
     pnpm build
-    # Baked into the dev box, which can't fetch it.
+    # Baked into the dev box, which can't fetch it. On Linux outside it, WebKit needs system libraries too: `pnpm exec playwright install-deps webkit` (it asks for sudo)
     [ -n "${IN_DEVBOX:-}" ] || pnpm exec playwright install webkit
     node --test e2e-ui/ui.test.mjs
 

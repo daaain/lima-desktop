@@ -63,7 +63,8 @@ async function settingsCome(page, ok, timeout = 3000) {
  * none as '' (`innerText`): on a slow machine, that's what a test reads if it doesn't wait. */
 const still = (page) => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running'));
 
-/** Waits until each VM's volumes are measured and their lines at rest. A measurement that lands while a line is
+/** Waits until each VM's volumes are measured (all at once, in one answer, so one drawn is enough; a test's own
+ * may have no size) and their lines at rest. A measurement that lands while a line is
  * pressed puts a bar where the mouse went down on "not measured", and the browser then makes no click of it. */
 const volumesMeasured = async (page) => {
   await page.waitForFunction(() => {
