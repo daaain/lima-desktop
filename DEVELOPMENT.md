@@ -103,7 +103,7 @@ Two levels, kept apart in the masthead (`lib/Masthead.svelte`): **VMs** (`routes
 | `lib/theme.svelte.ts` | the theme the page is drawn in: `data-theme` on `<html>` from Settings, kept in the webview's storage too so `app.html` sets it before the first paint |
 | `lib/tabKeys.ts` | a row of tabs by keyboard (the popover's, a container's detail's): the chosen tab the one Tab stop, the arrow keys, Home and End choosing another |
 | `lib/opener.ts` | a detail's id, and closing it with the focus given back to the line that opened it (the one whose `aria-controls` names it) |
-| `lib/press.ts` | whether the mouse button is down: a measurement (`lib/measured.svelte.ts`) that comes in then waits, a second at most, for it to come up, as re-sorting the lines under it would lose the click |
+| `lib/press.ts` | the page held still while the mouse button is down, a second at most, as a line that moves from under it loses the click: a poll (`lib/live.svelte.ts`) or a measurement (`lib/measured.svelte.ts`) that comes in waits for the button to come up, and lines still gliding stop |
 | `lib/heldOrder.ts`, `lib/focusWithin.ts` | a list held still while the keyboard is in it (Containers' lines, the overview's running VMs): its order as the focus came in, kept while the focus is still there, as looked at each poll and as it moves |
 | `lib/handOver.ts` | a VM's buttons drawn afresh in the overview's other list as it stops or starts, taking the focus over from the ones they replace |
 | `lib/motion.ts` | details unfolding under their line, reordered lines gliding to their place (none under reduced motion) |

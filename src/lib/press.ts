@@ -1,42 +1,62 @@
 // A click is the mouse going down and up on the same thing. A list that re-sorts in between moves
-// the line from under the pointer, and the click is lost, or lands on another line. So what re-sorts
-// a list on its own (measured.svelte.ts, whose answers take seconds to come) waits for the press.
+// the line from under the pointer, and the click is lost, or lands on another line; so does one
+// still gliding to its place. So while the button is down the page holds still: what moves is
+// stopped, and what re-sorts a list on its own (a poll, live.svelte.ts; a measurement,
+// measured.svelte.ts) waits.
 
 /** Longer than a click is held for. A press may never be heard to end (a window that lost it), and
  * holds nothing up past this. */
 export const LONGEST_MS = 1000;
 
-export class Press {
-  /** When the main button went down, ms, while it's down. */
-  #since: number | null = null;
-  #waiting: (() => void)[] = [];
+type Moving = Pick<Animation, 'playState' | 'currentTime' | 'pause' | 'play'>;
 
-  constructor(page: EventTarget | undefined) {
+export class Press {
+  #down = false;
+  #waiting: (() => void)[] = [];
+  #stopped: Moving[] = [];
+  #longest: ReturnType<typeof setTimeout> | undefined;
+
+  /** `moving` lists what moves on the page. */
+  constructor(page: EventTarget | undefined, private moving: () => Moving[] = () => []) {
     // Capturing, so nothing on the page can keep these from being heard.
     page?.addEventListener('pointerdown', (e) => {
-      // No click comes of the others. (Nor of Control on a Mac, but it does on Linux; a wait there does no harm.)
-      if ((e as PointerEvent).button === 0) this.#since = Date.now();
+      // No click comes of the other buttons. With Control held a Mac makes none either, but Linux does,
+      // and the wait is short.
+      if ((e as PointerEvent).button === 0) this.#begin();
     }, true);
-    for (const end of ['pointerup', 'pointercancel']) page?.addEventListener(end, () => this.#end(), true);
+    // The click is sent after the button comes up, in the same turn: let it be handled first.
+    for (const end of ['pointerup', 'pointercancel']) page?.addEventListener(end, () => setTimeout(() => this.#end()), true);
+  }
+
+  #begin() {
+    this.#end();
+    this.#down = true;
+    this.#longest = setTimeout(() => this.#end(), LONGEST_MS);
+    this.#stopped = this.moving().filter((a) => a.playState === 'running');
+    for (const a of this.#stopped) {
+      const { currentTime } = a;
+      a.pause();
+      // Pausing waits for a frame or two, which move it on: put where it was, it stops at once.
+      a.currentTime = currentTime;
+    }
   }
 
   #end() {
-    this.#since = null;
-    const waiting = this.#waiting;
-    this.#waiting = [];
-    // The click is sent after the button comes up, in the same turn: let it be handled first.
-    setTimeout(() => waiting.forEach((go) => go()));
+    clearTimeout(this.#longest);
+    this.#down = false;
+    // One cancelled meanwhile (its line has gone) would start again.
+    for (const a of this.#stopped) if (a.playState === 'paused') a.play();
+    this.#stopped = [];
+    for (const go of this.#waiting.splice(0)) go();
   }
 
   /** Resolves at once with no button down; else once it's up and its click handled, or can't be a click. */
   over(): Promise<void> {
-    const left = this.#since == null ? 0 : this.#since + LONGEST_MS - Date.now();
-    if (left <= 0) return Promise.resolve();
-    return new Promise((go) => {
-      this.#waiting.push(go);
-      setTimeout(go, left);
-    });
+    return this.#down ? new Promise((go) => this.#waiting.push(go)) : Promise.resolve();
   }
 }
 
-export const press = new Press(typeof window === 'undefined' ? undefined : window);
+// Lines gliding and details unfolding (motion.ts), not the CSS transitions of a button's colours.
+const moving = () => document.getAnimations().filter((a) => !(a instanceof CSSTransition || a instanceof CSSAnimation));
+
+export const press = typeof window === 'undefined' ? new Press(undefined) : new Press(window, moving);
