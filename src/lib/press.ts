@@ -14,7 +14,8 @@ export class Press {
   constructor(page: EventTarget | undefined) {
     // Capturing, so nothing on the page can keep these from being heard.
     page?.addEventListener('pointerdown', (e) => {
-      // No click comes of the others. (Nor of Control on a Mac, but it does on Linux; a wait there does no harm.)
+      // No click comes of the other buttons. With Control held a Mac makes none either, but Linux does,
+      // and the wait is short.
       if ((e as PointerEvent).button === 0) this.#since = Date.now();
     }, true);
     for (const end of ['pointerup', 'pointercancel']) page?.addEventListener(end, () => this.#end(), true);
