@@ -53,11 +53,20 @@
   // Whether the last key pressed is one that moves the focus.
   let moving = false;
 
+  const isCut = (el: Element) => el.scrollWidth > el.clientWidth;
+  /** Whether it only repeats what can be read in full on what it's for, as a name's does. */
+  const repeats = (el: Element, text: string) => !isCut(el) && el.textContent?.replace(/\s+/g, ' ').trim() === text;
+
+  // What the focus is on says its tooltip; with none, whole what's cut short in it (a line's name).
   function show(target: Element) {
-    const el = source(target);
-    if (!el) return tooltip.blur();
+    const own = source(target);
+    const el = own ?? target;
+    const text = own
+      ? textOf(own)
+      : [...target.querySelectorAll<HTMLElement>('[title], [data-tip]')].filter(isCut).map(textOf).join('\n');
+    if (!text || repeats(el, text)) return tooltip.blur();
     const r = el.getBoundingClientRect();
-    tooltip.focus(el, textOf(el), { x: r.left, y: r.bottom, above: r.top });
+    tooltip.focus(el, text, { x: r.left, y: r.bottom, above: r.top });
   }
 
   // Before anything on the page hears it, as Escape is the tooltip's while the focus has one open:

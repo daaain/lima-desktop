@@ -3105,3 +3105,29 @@ test('A reason goes once it no longer holds, from an open tooltip too', async ()
   assert.deepEqual(errors, []);
   await close();
 });
+
+test('A name cut short is said whole where Tab comes to its line; one there is room for is not said again', async () => {
+  const { page, errors, close } = await open('/images');
+  const tip = page.locator('[role=tooltip]');
+  const cut = (width) => page.addStyleTag({ content: `.name { max-width: ${width}; }` });
+  for (const [path, control, whole] of [
+    ['/images', page.locator('.line', { hasText: 'atlas_frontend' }).first().locator('button.who'), /^localhost\/atlas_frontend\S*$/],
+    ['/containers', page.locator('.line', { has: page.locator('.name', { hasText: /^harbor-devbox/ }) }).first().locator('button.who'), /^harbor-devbox$/],
+    ['/', page.locator('a.name', { hasText: /^harbor$/ }), /^harbor$/],
+  ]) {
+    if (path !== '/images') await page.goto(base + path);
+    await control.waitFor();
+    await tabTo(page, control);
+    await page.waitForTimeout(400);
+    assert.equal(await tip.count(), 0, `${path}: it can be read as it is`);
+    await cut('3rem');
+    await tabTo(page, control);
+    await tip.waitFor({ timeout: 1000 });
+    assert.match(await tip.textContent(), whole);
+    // Given the room again, there's nothing more to say.
+    await cut('none');
+    await tip.waitFor({ state: 'detached', timeout: 1000 });
+  }
+  assert.deepEqual(errors, []);
+  await close();
+});
