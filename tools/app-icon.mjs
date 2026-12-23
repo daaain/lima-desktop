@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // The app's icon: a capital L in the app's serif (Newsreader, as the masthead's name), ink on a
 // white rounded square laid out on Apple's 1024 px grid (an 824 px square, 100 px margin for its
-// shadow). Drawn by Playwright's Chromium, so the font is the one the app bundles; `just icon`
+// shadow). Drawn by Playwright's WebKit, so the font is the one the app bundles; `just icon`
 // turns it into every size with `tauri icon`.
 //   node tools/app-icon.mjs <out.png>
 import { readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
+import { webkit } from 'playwright';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const out = process.argv[2];
@@ -39,7 +39,7 @@ const html = `<!doctype html><style>
 </style>
 <div class="canvas"><div class="tile"></div><p class="letter">L</p></div>`;
 
-const browser = await chromium.launch();
+const browser = await webkit.launch();
 try {
   const page = await browser.newPage({ viewport: { width: SIZE, height: SIZE } });
   await page.setContent(html);

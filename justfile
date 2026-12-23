@@ -98,10 +98,10 @@ ui-leak path="/" *args:
 icon:
     #!/usr/bin/env bash
     set -euo pipefail
-    [ -z "${IN_DEVBOX:-}" ] || { echo "The icon is drawn in Chromium, which the dev box hasn't got and can't fetch: run this outside it." >&2; exit 1; }
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
-    pnpm exec playwright install --only-shell chromium
+    # Baked into the dev box, which can't fetch it.
+    [ -n "${IN_DEVBOX:-}" ] || pnpm exec playwright install webkit
     node tools/app-icon.mjs "$tmp/app-icon.png"
     pnpm tauri icon "$tmp/app-icon.png" -o "$tmp/icons" >/dev/null
     # Only the sizes the app already ships (tauri icon also makes Android and iOS sets).
