@@ -14,9 +14,8 @@ export class Press {
   constructor(page: EventTarget | undefined) {
     // Capturing, so nothing on the page can keep these from being heard.
     page?.addEventListener('pointerdown', (e) => {
-      const { button, ctrlKey } = e as PointerEvent;
-      // Others open a menu, as Control does on a Mac: no click comes of them.
-      if (button === 0 && !ctrlKey) this.#since = Date.now();
+      // No click comes of the others. (Nor of Control on a Mac, but it does on Linux; a wait there does no harm.)
+      if ((e as PointerEvent).button === 0) this.#since = Date.now();
     }, true);
     for (const end of ['pointerup', 'pointercancel']) page?.addEventListener(end, () => this.#end(), true);
   }

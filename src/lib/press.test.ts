@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { LONGEST_MS, Press } from './press';
 
-const down = (init: Partial<PointerEvent> = {}) => Object.assign(new Event('pointerdown'), { button: 0, ctrlKey: false }, init);
+const down = (init: Partial<PointerEvent> = {}) => Object.assign(new Event('pointerdown'), { button: 0 }, init);
 
 describe('Press', () => {
   let page: EventTarget;
@@ -58,13 +58,17 @@ describe('Press', () => {
     expect(done).toHaveBeenCalled();
   });
 
-  it("doesn't wait for a press that makes no click: another button's, or a Mac's Control-click", async () => {
-    for (const init of [{ button: 2 }, { ctrlKey: true }]) {
-      page.dispatchEvent(down(init));
-      done.mockClear();
-      wait();
-      await vi.advanceTimersByTimeAsync(0);
-      expect(done).toHaveBeenCalled();
-    }
+  it("doesn't wait for another button's press, which makes no click", async () => {
+    page.dispatchEvent(down({ button: 2 }));
+    wait();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(done).toHaveBeenCalled();
+  });
+
+  it('waits for a press with Control held, a click like any other on Linux', async () => {
+    page.dispatchEvent(down({ ctrlKey: true }));
+    wait();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(done).not.toHaveBeenCalled();
   });
 });
