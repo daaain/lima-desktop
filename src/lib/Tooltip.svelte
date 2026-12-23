@@ -50,7 +50,8 @@
   }
 
   const MOVES = new Set(['Tab', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End']);
-  // Whether the last key pressed is one that moves the focus.
+  // Whether a key that moves the focus is down, and hasn't moved it yet: the app may move it on from
+  // there itself later (handOver.ts).
   let moving = false;
 
   const isCut = (el: Element) => el.scrollWidth > el.clientWidth;
@@ -117,7 +118,8 @@
   onpointerout={(e) => { if (!e.relatedTarget && !tooltip.focused) tooltip.hide(); }}
   onpointerdown={() => { moving = false; tooltip.hide(); }}
   onkeydowncapture={key}
-  onfocusin={(e) => { if (moving) show(e.target as Element); }}
+  onkeyup={() => (moving = false)}
+  onfocusin={(e) => { if (moving) show(e.target as Element); moving = false; }}
   onfocusout={() => tooltip.blur()} />
 <!-- Any box's scroll moves what the focus is on; the page's own takes the pointer's off what it was over. -->
 <svelte:window onscrollcapture={(e) => { if (tooltip.focused) follow(); else if (e.target === document) tooltip.hide(); }}

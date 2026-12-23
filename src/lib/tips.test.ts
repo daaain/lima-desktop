@@ -166,6 +166,51 @@ describe('Tips, by the keyboard', () => {
   });
 });
 
+describe('Tips, as what is said changes', () => {
+  const at = { x: 100, y: 60, above: 40 };
+
+  it('says the new text where it is, whichever opened it, and goes with nothing left to say', () => {
+    for (const open of [(t: Tips) => t.point(a, 'one', 3, 4), (t: Tips) => t.focus(a, 'one', at)]) {
+      const { tips, advance, last } = rig();
+      open(tips);
+      advance(DELAY_MS);
+      const was = last();
+      tips.say(a, 'two');
+      expect(last()).toEqual({ ...was, text: 'two' });
+      tips.say(a, undefined);
+      expect(last()).toBeNull();
+    }
+  });
+
+  it('says the new text once it shows, if it was still waiting', () => {
+    const { tips, advance, last } = rig();
+    tips.point(a, 'one', 3, 4);
+    tips.say(a, 'two');
+    expect(last()).toBeNull();
+    advance(DELAY_MS);
+    expect(last()?.text).toBe('two');
+  });
+
+  it("leaves another's alone", () => {
+    const { tips, advance, last } = rig();
+    tips.point(a, 'one', 3, 4);
+    advance(DELAY_MS);
+    tips.say(b, 'two');
+    tips.say(b, undefined);
+    expect(last()?.text).toBe('one');
+  });
+
+  it('draws nothing again for the same text in the same place', () => {
+    const { tips, advance, renders } = rig();
+    tips.focus(a, 'one', at);
+    advance(DELAY_MS);
+    tips.focus(a, 'one', { ...at });
+    expect(renders()).toBe(1);
+    tips.focus(a, 'one', { ...at, y: 61 });
+    expect(renders()).toBe(2);
+  });
+});
+
 describe('placeTip', () => {
   const page = { width: 1000, height: 600 };
   const tip = { width: 200, height: 50 };

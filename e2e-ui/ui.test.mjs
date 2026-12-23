@@ -23,6 +23,14 @@ const NOW = new Date('2026-11-10T14:30:00Z');
 let server;
 let browser;
 
+/** WebKit, Tauri's engine on macOS and Linux, or null where Playwright's build of it isn't installed.
+ * CI sets LD_WEBKIT=required, so that a test there fails for want of it rather than skipping unseen. */
+const launchWebkit = () =>
+  webkit.launch().catch((e) => {
+    if (process.env.LD_WEBKIT === 'required') throw e;
+    return null;
+  });
+
 before(async () => {
   await mkdir(shots, { recursive: true });
   if (await fetch(base).then((r) => r.ok, () => false)) throw new Error(`something already serves ${base}: set LD_UI_PORT to another port`);
@@ -2327,12 +2335,12 @@ test("A range whose charts fail to load shows none, not the previous range's", a
 // The app as Tauri serves a built one, under the policy in tauri.conf.json (tauri-csp.mjs): every
 // page draws, moves and opens what it should without the policy refusing anything, while what an
 // injected script would do (run inline code, reach a server) is refused. In Chromium, and in WebKit,
-// Tauri's engine on macOS and Linux, where it's installed (CI installs Chromium only).
+// Tauri's engine on macOS and Linux, where it's installed (as CI does).
 for (const engine of ['chromium', 'webkit']) {
   test(`Every page runs under the app's Content Security Policy, which refuses an injected script (${engine})`, async (t) => {
     const policy = await configuredPolicy(join(root, 'src-tauri/tauri.conf.json'));
     assert.ok(policy, 'tauri.conf.json sets no Content Security Policy');
-    const launched = engine === 'chromium' ? browser : await webkit.launch().catch(() => null);
+    const launched = engine === 'chromium' ? browser : await launchWebkit();
     if (!launched) return t.skip("Playwright's WebKit isn't installed");
     const served = await serveAsTauri(join(root, 'build'), policy);
     const context = await launched.newContext({ viewport: { width: 1320, height: 900 }, locale: 'en-GB', timezoneId: 'UTC' });
@@ -2951,8 +2959,8 @@ test("On a VM's page a container's opener is named by its name alone; what it's 
 
 /** Puts the focus on `control` as the Tab key does, from the control before it. */
 async function tabTo(page, control) {
-  // In WebKit Tab alone skips buttons, as Safari does by default; Option+Tab doesn't.
-  const [back, on] = page.context().browser().browserType().name() === 'webkit' ? ['Alt+Shift+Tab', 'Alt+Tab'] : ['Shift+Tab', 'Tab'];
+  // In WebKit on a Mac Tab alone skips buttons, as Safari does by default; Option+Tab doesn't.
+  const [back, on] = process.platform === 'darwin' && page.context().browser().browserType().name() === 'webkit' ? ['Alt+Shift+Tab', 'Alt+Tab'] : ['Shift+Tab', 'Tab'];
   await control.focus();
   await page.keyboard.press(back);
   await page.keyboard.press(on);
@@ -2968,6 +2976,11 @@ test('A tooltip shows for what Tab comes to, beside it, until Escape or the focu
   await measure.focus();
   await page.waitForTimeout(400);
   assert.equal(await tip.count(), 0);
+  // Nor where the last key was Tab, but it's the app that moves the focus on from there.
+  await tabTo(page, page.getByRole('button', { name: 'Refresh', exact: true }));
+  await measure.focus();
+  await page.waitForTimeout(400);
+  assert.equal(await tip.count(), 0, 'only for where Tab itself comes to');
   await tabTo(page, measure);
   await tip.waitFor({ timeout: 1000 });
   assert.match(await tip.textContent(), /^What removing each image would free/);
@@ -2997,9 +3010,11 @@ test('A tooltip shows for what Tab comes to, beside it, until Escape or the focu
   await close();
 });
 
-for (const engine of [chromium, webkit]) {
-  test(`In the log's full window tooltips show over it, and Escape puts one away before it closes the window (${engine.name()})`, async () => {
-    const launched = engine === chromium ? browser : await engine.launch();
+// In WebKit too, where it's installed: what Escape does to a dialog is the engine's own.
+for (const engine of ['chromium', 'webkit']) {
+  test(`In the log's full window tooltips show over it, and Escape puts one away before it closes the window (${engine})`, async (t) => {
+    const launched = engine === 'chromium' ? browser : await launchWebkit();
+    if (!launched) return t.skip("Playwright's WebKit isn't installed");
     try {
       const { page, errors, close } = await open('/containers', { on: launched });
       await page.locator('.line', { has: page.locator('.name', { hasText: /^frontend/ }) }).first().locator('button.who').click();
@@ -3102,6 +3117,16 @@ test('A reason goes once it no longer holds, from an open tooltip too', async ()
   assert.equal(await remove.getAttribute('aria-disabled'), null);
   assert.equal(await remove.getAttribute('aria-description'), null);
   assert.equal(await focused(page), 'Delete lantern');
+  // One the pointer opened too, though it rests where it was.
+  const usage = page.getByRole('button', { name: 'Disk usage' });
+  await usage.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(100); // scrolling hides a tooltip: let it settle
+  await usage.hover();
+  await tip.waitFor({ timeout: 1000 });
+  assert.equal(await tip.textContent(), 'Start the VM to see its disk usage');
+  await page.evaluate(() => (window.__fakeAnswer = undefined));
+  await page.getByRole('button', { name: 'Stop lantern', exact: true }).waitFor();
+  await tip.waitFor({ state: 'detached', timeout: 1000 });
   assert.deepEqual(errors, []);
   await close();
 });

@@ -23,6 +23,10 @@ class Tooltip {
     this.#tips.focus(target, text, at);
   }
 
+  say(target: Element, text: string | undefined) {
+    this.#tips.say(target, text);
+  }
+
   blur() {
     this.#tips.blur();
   }

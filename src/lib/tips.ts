@@ -38,6 +38,8 @@ export class Tips {
   /** Where the pointer was last. */
   #pointer: { x: number; y: number } | null = null;
   #showing = false;
+  /** What was drawn last, while it's showing. */
+  #drawn: Shown | null = null;
   #hiddenAt = -Infinity;
   #cancel: (() => void) | null = null;
 
@@ -71,6 +73,14 @@ export class Tips {
     this.#rest('focus', { target, text, ...at });
   }
 
+  /** What `target` says has changed, or it says nothing more: its tooltip follows, whichever opened it. */
+  say(target: object, text: string | undefined) {
+    if (this.#on?.shown.target !== target) return;
+    if (!text) return this.clear();
+    this.#on.shown = { ...this.#on.shown, text };
+    if (this.#showing) this.#draw();
+  }
+
   /** The focus has moved on. */
   blur() {
     if (this.focused) this.clear();
@@ -87,6 +97,7 @@ export class Tips {
     this.#on = null;
     if (!this.#showing) return;
     this.#showing = false;
+    this.#drawn = null;
     this.#hiddenAt = this.#deps.now();
     this.#deps.render(null);
   }
@@ -110,7 +121,11 @@ export class Tips {
   }
 
   #draw() {
-    if (this.#on) this.#deps.render(this.#on.shown);
+    const [s, was] = [this.#on?.shown, this.#drawn];
+    if (!s) return;
+    if (was && s.target === was.target && s.text === was.text && s.x === was.x && s.y === was.y && s.above === was.above) return;
+    this.#drawn = s;
+    this.#deps.render(s);
   }
 
   #cancelTimer() {
