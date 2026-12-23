@@ -21,7 +21,7 @@ test('the box image has the browsers its recipes use, and may fetch them as it i
   const hosts = read('foldyard.toml');
   for (const [file, host] of [
     ['e2e-ui/ui.test.mjs', { webkit: 'playwright.download.prss.microsoft.com' }],
-    ['tools/menubar-readme.mjs', { chromium: 'storage.googleapis.com' }],
+    ['tools/menubar-readme.mjs', { webkit: 'playwright.download.prss.microsoft.com' }],
   ]) {
     const used = /^import \{ (.*) \} from 'playwright';$/m.exec(read(file))?.[1].split(', ');
     assert.deepEqual(used, Object.keys(host), `the browsers ${file} uses`);

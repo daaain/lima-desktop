@@ -117,7 +117,7 @@ readme-menubar:
     trap 'rm -rf "$items"' EXIT
     (cd src-tauri && LD_MENUBAR_README="$items" cargo test -q --lib menubar_readme -- --ignored)
     pnpm build
-    pnpm exec playwright install --only-shell chromium
+    pnpm exec playwright install webkit
     node tools/menubar-readme.mjs "$items" docs/img
 
 # The README's Linux menu bar pictures (docs/img/menubar-linux*.webp, committed): the items as the app draws them for a light and a dark panel, in a real panel's tray (xfce4-panel under Xvfb, tools/linux-panel.sh), with the popover where Linux opens it. Drawn in the dev box (started if it's down), which has what it needs; on Linux with no fy, here
@@ -192,7 +192,7 @@ release version_or_bump:
     # The README's menu bar pictures are committed, and only a Mac can draw them (CoreText): redrawn
     # here so a release never ships with last release's popover. The page screenshots need nothing:
     # CI redraws them after each merge (screenshots.yml). A redraw of an unchanged popover is
-    # byte-identical, so it adds nothing to the commit. Failing partway (cwebp, Chromium, a port in
+    # byte-identical, so it adds nothing to the commit. Failing partway (cwebp, WebKit, a port in
     # use), it puts back all the release wrote, so the tree is as clean as it was found.
     if [ "$(uname)" = Darwin ]; then
       just readme-menubar || { git checkout -q HEAD -- "${paths[@]}"; echo "The redraw failed: nothing is changed." >&2; exit 1; }
