@@ -42,7 +42,7 @@ A debug build (`pnpm tauri dev`, `tauri build --debug`) is a different app to th
 
 The Content Security Policy (`security.csp` in `tauri.conf.json`) applies only to a built app: on the desktop, `pnpm tauri dev` loads Vite's dev server without it. So a UI change that might fall foul of it (an inline script, a remote origin, a style attribute) is tried in `tauri build --debug`, or in the UI test that serves the build as Tauri does, policy and all (`e2e-ui/tauri-csp.mjs`). Its names come from guests, whose workloads may be hostile: the policy is what stands between a slip into HTML and every command the app has.
 
-The icon is drawn by `tools/app-icon.mjs` (the masthead's serif L on a white tile, in Playwright's Chromium); `just icon` draws it again and makes every size in `src-tauri/icons/`.
+The icon is drawn by `tools/app-icon.mjs` (the masthead's serif L on a white tile, in Playwright's Chromium); `just icon` draws it again and makes every size in `src-tauri/icons/`, outside the dev box, which has only WebKit.
 
 The README's menu bar pictures (`docs/img/menubar*.webp`) are the one set of screenshots committed, as only macOS can draw the items (CoreText sets their text) and CI draws the rest on Linux. `just readme-menubar` redraws them on a Mac when the items or the popover change: the items from `cargo test menubar_readme -- --ignored` (Settings' default items, on a light and a dark menu bar), set by `tools/menubar-readme.mjs` with the popover as the browser tests draw it (under memory on the light one, CPU on the dark, so they show both tabs), as lossless WebP (cwebp).
 
@@ -127,7 +127,7 @@ The app's window polls the backend once a second for as long as it's open, so an
     just ui-leak                   # the overview: 1500 ticks, about 75 s
     just ui-leak /containers       # another page
     node e2e-ui/leak.mjs --frozen  # the same pauses without ticks: the engine's own drift
-    node e2e-ui/leak.mjs --browser chromium
+    node e2e-ui/leak.mjs --browser chromium                # not in the dev box, which has only WebKit
     node e2e-ui/leak.mjs --max-growth 10 --csv leak.csv   # exit 1 above 10 MB per 1000 ticks
 
 A frame (40 ms, `--frame-ms`) is shorter than the bars' 0.4 s transition, so the rig cuts transitions short, which the app's polls, at least a second apart, never do. A rare "Page crashed" is WebKit itself; run it again.

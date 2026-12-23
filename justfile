@@ -98,6 +98,7 @@ ui-leak path="/" *args:
 icon:
     #!/usr/bin/env bash
     set -euo pipefail
+    [ -z "${IN_DEVBOX:-}" ] || { echo "The icon is drawn in Chromium, which the dev box hasn't got and can't fetch: run this outside it." >&2; exit 1; }
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
     pnpm exec playwright install --only-shell chromium
