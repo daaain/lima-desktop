@@ -23,6 +23,14 @@ const NOW = new Date('2026-11-10T14:30:00Z');
 let server;
 let browser;
 
+/** WebKit, Tauri's engine on macOS and Linux, or null where Playwright's build of it isn't installed.
+ * CI sets LD_WEBKIT=required, so that a test there fails for want of it rather than skipping unseen. */
+const launchWebkit = () =>
+  webkit.launch().catch((e) => {
+    if (process.env.LD_WEBKIT === 'required') throw e;
+    return null;
+  });
+
 before(async () => {
   await mkdir(shots, { recursive: true });
   if (await fetch(base).then((r) => r.ok, () => false)) throw new Error(`something already serves ${base}: set LD_UI_PORT to another port`);
@@ -59,8 +67,8 @@ async function settingsCome(page, ok, timeout = 3000) {
 }
 
 /** `init`, if given, runs in the page before the app does (after the fake backend is set up). */
-async function open(path, { dark = false, width = 1320, height = 900, init } = {}) {
-  const context = await browser.newContext({
+async function open(path, { dark = false, width = 1320, height = 900, init, on = browser } = {}) {
+  const context = await on.newContext({
     viewport: { width, height }, deviceScaleFactor: 1.5, colorScheme: dark ? 'dark' : 'light', locale: 'en-GB', timezoneId: 'UTC',
   });
   const page = await context.newPage();
@@ -2327,12 +2335,12 @@ test("A range whose charts fail to load shows none, not the previous range's", a
 // The app as Tauri serves a built one, under the policy in tauri.conf.json (tauri-csp.mjs): every
 // page draws, moves and opens what it should without the policy refusing anything, while what an
 // injected script would do (run inline code, reach a server) is refused. In Chromium, and in WebKit,
-// Tauri's engine on macOS and Linux, where it's installed (CI installs Chromium only).
+// Tauri's engine on macOS and Linux, where it's installed (as CI does).
 for (const engine of ['chromium', 'webkit']) {
   test(`Every page runs under the app's Content Security Policy, which refuses an injected script (${engine})`, async (t) => {
     const policy = await configuredPolicy(join(root, 'src-tauri/tauri.conf.json'));
     assert.ok(policy, 'tauri.conf.json sets no Content Security Policy');
-    const launched = engine === 'chromium' ? browser : await webkit.launch().catch(() => null);
+    const launched = engine === 'chromium' ? browser : await launchWebkit();
     if (!launched) return t.skip("Playwright's WebKit isn't installed");
     const served = await serveAsTauri(join(root, 'build'), policy);
     const context = await launched.newContext({ viewport: { width: 1320, height: 900 }, locale: 'en-GB', timezoneId: 'UTC' });
@@ -2945,6 +2953,206 @@ test("On a VM's page a container's opener is named by its name alone; what it's 
   const listed = page.locator('.line', { has: page.locator('.name', { hasText: /^frontend/ }) }).first().locator('button.who');
   assert.equal(await listed.getAttribute('aria-labelledby'), null);
   assert.equal(await listed.getAttribute('aria-describedby'), null);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+/** Puts the focus on `control` as the Tab key does, from the control before it. */
+async function tabTo(page, control) {
+  // In WebKit on a Mac Tab alone skips buttons, as Safari does by default; Option+Tab doesn't.
+  const [back, on] = process.platform === 'darwin' && page.context().browser().browserType().name() === 'webkit' ? ['Alt+Shift+Tab', 'Alt+Tab'] : ['Shift+Tab', 'Tab'];
+  await control.focus();
+  await page.keyboard.press(back);
+  await page.keyboard.press(on);
+  assert.ok(await control.evaluate((el) => el === document.activeElement), 'Tab comes to it');
+}
+
+test('A tooltip shows for what Tab comes to, beside it, until Escape or the focus moves on', async () => {
+  const { page, errors, close } = await open('/images', { height: 600 });
+  const tip = page.locator('[role=tooltip]');
+  const measure = page.getByRole('button', { name: 'Measure again' });
+  await measure.waitFor();
+  // Focus the app or a click puts somewhere says nothing: only the keyboard asks.
+  await measure.focus();
+  await page.waitForTimeout(400);
+  assert.equal(await tip.count(), 0);
+  // Nor where the last key was Tab, but it's the app that moves the focus on from there.
+  await tabTo(page, page.getByRole('button', { name: 'Refresh', exact: true }));
+  await measure.focus();
+  await page.waitForTimeout(400);
+  assert.equal(await tip.count(), 0, 'only for where Tab itself comes to');
+  await tabTo(page, measure);
+  await tip.waitFor({ timeout: 1000 });
+  assert.match(await tip.textContent(), /^What removing each image would free/);
+  const [b, t] = await Promise.all([measure.boundingBox(), tip.boundingBox()]);
+  assert.ok(t.y >= b.y + b.height && t.y < b.y + b.height + 20, `under its button (${t.y} under ${b.y + b.height})`);
+  // It stays as the pointer moves over nothing, and as the page scrolls goes with its button.
+  await page.mouse.move(2, 300);
+  await page.mouse.move(3, 301);
+  await page.evaluate(() => window.scrollBy(0, 60));
+  await page.waitForFunction((y) => document.querySelector('[role=tooltip]')?.getBoundingClientRect().y < y - 50, t.y, { timeout: 1000 });
+  // Escape puts it away and leaves the focus where it is.
+  await page.keyboard.press('Escape');
+  await tip.waitFor({ state: 'detached', timeout: 1000 });
+  await page.waitForTimeout(400);
+  assert.equal(await tip.count(), 0, 'and it stays away');
+  assert.equal(await focused(page), 'Measure again');
+  // Moving on puts it away too.
+  await tabTo(page, measure);
+  await tip.waitFor({ timeout: 1000 });
+  await page.evaluate(() => document.activeElement.blur());
+  await tip.waitFor({ state: 'detached', timeout: 1000 });
+  // One far down the page is scrolled to, and its tooltip still shows.
+  await tabTo(page, page.locator('.acts button').last());
+  await tip.waitFor({ timeout: 1000 });
+  assert.ok(await page.evaluate(() => window.scrollY > 200), 'it was off the page');
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+// In WebKit too, where it's installed: what Escape does to a dialog is the engine's own.
+for (const engine of ['chromium', 'webkit']) {
+  test(`In the log's full window tooltips show over it, and Escape puts one away before it closes the window (${engine})`, async (t) => {
+    const launched = engine === 'chromium' ? browser : await launchWebkit();
+    if (!launched) return t.skip("Playwright's WebKit isn't installed");
+    try {
+      const { page, errors, close } = await open('/containers', { on: launched });
+      await page.locator('.line', { has: page.locator('.name', { hasText: /^frontend/ }) }).first().locator('button.who').click();
+      const detail = page.locator('section.detail');
+      await detail.getByRole('tab', { name: 'logs' }).click();
+      await detail.locator('.ln').first().waitFor();
+      await detail.getByRole('button', { name: 'Full window' }).click();
+      const win = page.locator('dialog.window');
+      await win.waitFor();
+      const tip = page.locator('[role=tooltip]');
+      await tabTo(page, win.getByRole('searchbox'));
+      await tip.waitFor({ timeout: 1000 });
+      assert.match(await tip.textContent(), /^Every word must be in a line/);
+      // A modal dialog is drawn over everything but what comes to the top layer after it.
+      assert.ok(await tip.evaluate((el) => el.matches(':popover-open')), 'it is in the top layer');
+      await page.keyboard.press('Escape');
+      await tip.waitFor({ state: 'detached', timeout: 1000 });
+      assert.ok(await win.isVisible(), 'the window stays');
+      await page.keyboard.press('Escape');
+      await win.waitFor({ state: 'hidden' });
+      assert.deepEqual(errors, []);
+      await close();
+    } finally {
+      if (launched !== browser) await launched.close();
+    }
+  });
+}
+
+/** Tab comes to `control`, which can't be used: it says `why`, in its tooltip and its description, and Enter does nothing. */
+async function saysWhyNot(page, control, why) {
+  await control.waitFor();
+  assert.equal(await control.getAttribute('aria-disabled'), 'true');
+  const tip = page.locator('[role=tooltip]');
+  await tabTo(page, control);
+  await tip.waitFor({ timeout: 1000 });
+  assert.equal(await tip.textContent(), why);
+  assert.equal(await control.getAttribute('aria-description'), why);
+  const acts = () => page.evaluate(() => window.__fakeCalls.filter((c) => /^(vm|images?|volumes?|container)_/.test(c.cmd) || (c.cmd === 'system_df' && c.args.vm === 'foundry')).length);
+  const before = await acts();
+  // Pressed, it goes on saying why, and does nothing.
+  await page.keyboard.press('Enter');
+  await page.waitForTimeout(100);
+  assert.equal(await tip.textContent(), why);
+  assert.equal(await acts(), before, 'it does nothing');
+}
+
+test("A button that can't be used says why where Tab comes to it, and to screen readers", async () => {
+  const { page, errors, close } = await open('/');
+  // A question it asked would be an act: none is.
+  const asked = [];
+  page.on('dialog', (d) => (asked.push(d.message()), d.dismiss()));
+  const button = (name) => page.getByRole('button', { name, exact: true });
+  await saysWhyNot(page, button('Delete harbor'), 'Stop it first');
+  await saysWhyNot(page, button('Start mirror'), 'Managed by foldyard — Use `fy` to start it.');
+  await saysWhyNot(page, button('Start relic'), 'Lima says its status is Broken: only a stopped VM can be started');
+  await page.goto(`${base}/vm/harbor`);
+  await saysWhyNot(page, page.locator('.verdict button').first(), 'Stop the VM to resize it');
+  await saysWhyNot(page, button('Resize'), 'Stop the VM to resize it');
+  await page.goto(`${base}/vm/foundry`);
+  await saysWhyNot(page, button('Disk usage'), 'Start the VM to see its disk usage');
+  for (const path of ['/images', '/volumes']) {
+    await page.goto(base + path);
+    await saysWhyNot(page, page.locator('.line .acts button[aria-disabled=true]').first(), 'In use — remove its containers first');
+  }
+  await saysWhyNot(page, page.locator('.acts button[aria-disabled=true]', { hasText: 'Remove unused' }).first(), 'Nothing to remove: no volume here is unused');
+  assert.deepEqual(asked, []);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("A stopped VM's Resize says there's nothing to change until a figure is, by Enter in a figure too", async () => {
+  const { page, errors, close } = await open('/vm/foundry');
+  const resize = page.getByRole('button', { name: 'Resize', exact: true });
+  await saysWhyNot(page, resize, "It's this size already: change a figure first");
+  await page.getByRole('spinbutton', { name: 'CPUs' }).press('Enter');
+  const resizes = () => page.evaluate(() => window.__fakeCalls.filter((c) => c.cmd === 'vm_resize').length);
+  assert.equal(await resizes(), 0);
+  await page.getByRole('spinbutton', { name: 'CPUs' }).fill('6');
+  assert.equal(await resize.getAttribute('aria-disabled'), null);
+  assert.equal(await resize.getAttribute('aria-description'), null);
+  await resize.focus();
+  await page.keyboard.press('Enter');
+  await page.getByText(/^Resized/).waitFor();
+  assert.equal(await resizes(), 1);
+  assert.equal(await focused(page), 'Resize');
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test('A reason goes once it no longer holds, from an open tooltip too', async () => {
+  const { page, errors, close } = await open('/vm/lantern');
+  const remove = page.getByRole('button', { name: 'Delete lantern', exact: true });
+  await tabTo(page, remove);
+  const tip = page.locator('[role=tooltip]');
+  await tip.waitFor({ timeout: 1000 });
+  assert.equal(await tip.textContent(), 'Stop it first');
+  await changeSnapshot(page, 'lantern', 'stop');
+  await page.getByRole('button', { name: 'Start lantern', exact: true }).waitFor();
+  await tip.waitFor({ state: 'detached', timeout: 1000 });
+  assert.equal(await remove.getAttribute('aria-disabled'), null);
+  assert.equal(await remove.getAttribute('aria-description'), null);
+  assert.equal(await focused(page), 'Delete lantern');
+  // One the pointer opened too, though it rests where it was.
+  const usage = page.getByRole('button', { name: 'Disk usage' });
+  await usage.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(100); // scrolling hides a tooltip: let it settle
+  await usage.hover();
+  await tip.waitFor({ timeout: 1000 });
+  assert.equal(await tip.textContent(), 'Start the VM to see its disk usage');
+  await page.evaluate(() => (window.__fakeAnswer = undefined));
+  await page.getByRole('button', { name: 'Stop lantern', exact: true }).waitFor();
+  await tip.waitFor({ state: 'detached', timeout: 1000 });
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test('A name cut short is said whole where Tab comes to its line; one there is room for is not said again', async () => {
+  const { page, errors, close } = await open('/images');
+  const tip = page.locator('[role=tooltip]');
+  const cut = (width) => page.addStyleTag({ content: `.name { max-width: ${width}; }` });
+  for (const [path, control, whole] of [
+    ['/images', page.locator('.line', { hasText: 'atlas_frontend' }).first().locator('button.who'), /^localhost\/atlas_frontend\S*$/],
+    ['/containers', page.locator('.line', { has: page.locator('.name', { hasText: /^harbor-devbox/ }) }).first().locator('button.who'), /^harbor-devbox$/],
+    ['/', page.locator('a.name', { hasText: /^harbor$/ }), /^harbor$/],
+  ]) {
+    if (path !== '/images') await page.goto(base + path);
+    await control.waitFor();
+    await tabTo(page, control);
+    await page.waitForTimeout(400);
+    assert.equal(await tip.count(), 0, `${path}: it can be read as it is`);
+    await cut('3rem');
+    await tabTo(page, control);
+    await tip.waitFor({ timeout: 1000 });
+    assert.match(await tip.textContent(), whole);
+    // Given the room again, there's nothing more to say.
+    await cut('none');
+    await tip.waitFor({ state: 'detached', timeout: 1000 });
+  }
   assert.deepEqual(errors, []);
   await close();
 });

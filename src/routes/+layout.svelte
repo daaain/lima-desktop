@@ -81,7 +81,7 @@
     border: 1px solid var(--border); background: transparent; color: var(--fg); cursor: pointer; white-space: nowrap;
   }
   /* A button busy with what it was pressed for is `aria-disabled`, not disabled, so it keeps the
-     keyboard's focus, and looks it. */
+     keyboard's focus; one that can't be used, so the keyboard reaches why. Both look it. */
   :global(button:hover:not(:disabled, [aria-disabled='true'])) { border-color: var(--fg); }
   :global(button:disabled), :global(button[aria-disabled='true']) { color: var(--muted); cursor: not-allowed; }
   :global(button.danger:hover:not(:disabled, [aria-disabled='true'])) { border-color: var(--alert); color: var(--alert); }

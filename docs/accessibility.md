@@ -23,7 +23,7 @@ This bears on the chart question: if a row opens into its detail, the opener sho
 
 ### 2. Focus lost to `<body>` (major)
 
-**Fixed** for each case below, by focus events alone, nothing watching the page: a button busy with what it was pressed for is `aria-disabled` and ignores presses, not disabled, so it keeps the focus; Stop and Start (and a container's Restart and Remove) are one button each whose word follows the state, so nothing is swapped from under the focus; Settings saves choices one after another instead of disabling every control while one is saved; a VM's buttons drawn afresh in the overview's other list take the focus over (`handOver.ts`); Containers' lines and the overview's running VMs keep their order while the keyboard is in them (`heldOrder.ts`: where the focus is, is looked at every poll and as it moves, as WebKit says nothing when a control is taken out with it), as a keyed list moves a line by taking it out, focus and all; `opener.ts` gives the focus back to the line that opened what was closed; and Files puts it on what each step opened. Still lost: an image's or volume's line once its Remove has removed it, a line that a filter takes away, and a VM's Start while it can't be started (neither running nor stopped, or managed by another tool), which is `disabled` and drops the focus as its VM comes to that (see the disabled buttons' reasons, below).
+**Fixed** for each case below, by focus events alone, nothing watching the page: a button busy with what it was pressed for is `aria-disabled` and ignores presses, not disabled, so it keeps the focus; Stop and Start (and a container's Restart and Remove) are one button each whose word follows the state, so nothing is swapped from under the focus; Settings saves choices one after another instead of disabling every control while one is saved; a VM's buttons drawn afresh in the overview's other list take the focus over (`handOver.ts`); Containers' lines and the overview's running VMs keep their order while the keyboard is in them (`heldOrder.ts`: where the focus is, is looked at every poll and as it moves, as WebKit says nothing when a control is taken out with it), as a keyed list moves a line by taking it out, focus and all; `opener.ts` gives the focus back to the line that opened what was closed; and Files puts it on what each step opened. Still lost: an image's or volume's line once its Remove has removed it, and a line that a filter takes away.
 
 - Pressing a control that disables itself while it works: VM and container Stop/Start (`VmActions`, `ContainerActions`), every Settings control (`disabled={saving}`), Images/Volumes Refresh and Measure.
 - Closing something: a container's detail ✕ (`ContainerDetail.svelte:66`), an image's layers ✕ (`ImageLayers.svelte:58`), the full-window log (`LogView.svelte:83-103`, its opener was unmounted).
@@ -37,14 +37,14 @@ This bears on the chart question: if a row opens into its detail, the opener sho
 | uPlot cursor and legend | `Chart.svelte`; VM page, container detail | can't reach; legend shows latest reading | legend read as a table (latest only); canvas has no text alternative; the legend's click-to-hide series is pointer-only |
 | Capacity block → VM named above | `Capacity.svelte:37-40` | can't reach | fine (all in the label) |
 | Popover row ↔ band highlight | `menubar/+page.svelte:209-315` | can't reach | rows are readable text; band names only in `data-tip` |
-| Every `title` and rich card | `Tooltip.svelte` | never shown on focus (0 of ~70 stops) | mostly via `aria-description` |
+| Every `title` and rich card | `Tooltip.svelte` | **fixed** for what takes the focus: shown under what Tab or an arrow key comes to, until Escape or the focus moves on | mostly via `aria-description` |
 
 ### 4. Tooltip text that's lost or out of reach
 
 - **Fixed:** an element with both `aria-label` and `title` loses the title for screen readers once hovered: `textOf` moves it to `data-tip` and only copies it to `aria-description` when there's no label (`Tooltip.svelte:23`). Hit: the log search's syntax help and icon buttons (`LogView.svelte:113-140`), `UpdateNotice.svelte:27`, the range picker's explanation (`Masthead.svelte:46`).
-- Disabled buttons say why only in `title`, and a disabled button can't take focus: "Stop it first" (`VmActions`), "Stop the VM to resize it" (`Sizing.svelte:122`), "In use — remove its containers first" (20× on Images), prune buttons.
+- **Fixed:** disabled buttons said why only in `title`, and a disabled button can't take focus. They are `aria-disabled` and ignore presses now, each still a Tab stop, its reason (`whyNot.ts` for a VM's) its tooltip and its description from the start (`use:textTip`). Resize's three figures stay `disabled`, as the note under them says why. It was: "Stop it first" (`VmActions`), "Stop the VM to resize it" (`Sizing.svelte:122`), "In use — remove its containers first" (20× on Images), prune buttons.
 - Hover-only text on things that can't take focus: status dots' names, Pressure (PSI), a container's full name and start time, image/volume names and mountpoints, the OOM badge, Activity Monitor's figure and the asides in the popover, log timestamps, truncated build steps.
-- WCAG 1.4.13: dismissable and persistent pass; _hoverable_ fails (the tip has `pointer-events: none` and follows the pointer), which matters under a magnifier for a 21rem card.
+- WCAG 1.4.13: dismissable (Escape; in the log's full window it puts the focus's tooltip away before it closes the window) and persistent pass; _hoverable_ fails (the tip has `pointer-events: none` and follows the pointer), which matters under a magnifier for a 21rem card.
 
 ### 5. Widgets that don't behave as their role says
 
@@ -75,7 +75,7 @@ Passing: every line, fill and dashed full-scale line against its ground; text th
 
 1. **Small, independent fixes** (**done**, but for the focus cases still open under 2): the `aria-description` bug; focus kept or returned (disabled-while-working → `aria-disabled` or keep focus; close → back to the opener; Files steps); detail tabs' selected state; popover tabs' arrow keys; OOM rows reachable; scroll boxes focusable; searches labelled; action buttons name their target.
 2. **Rows as disclosures** (**done**): the line's opener a real button, actions outside it. On a VM's page, where the line under a container's name is what it's doing now (pids and traffic, new each sample), the button is named by the name alone and described by that, so its name doesn't change under a screen reader. Unblocks the chart decision below.
-3. **Tooltips on `:focus-visible`,** anchored to the element, Escape to dismiss; disabled reasons said where a keyboard reaches them.
+3. **Tooltips for the keyboard** (**done**): anchored to the element, Escape to dismiss; disabled reasons said where a keyboard reaches them. After Tab and the arrow keys rather than on every `:focus-visible`, which a text field matches when clicked too, and which would open one wherever the app itself puts the focus. A line's opener says what's cut short in it, and nothing where it can all be read, as a tooltip under every line would tire; the rest of the hover-only text on what can't take the focus (4, above) is still open.
 4. **Charts:** summaries in the label on lines and headings; the keyboard convention (focusable, arrows between columns, Home/End, card shown and read through a polite live region) where the full chart is: the VM page and a container's detail (uPlot), and Sketch/MemoryShare wherever they have no detail behind them (project heading).
 5. **Hover-linked highlights:** capacity blocks and popover rows ↔ bands get a focus equivalent.
 6. **Contrast:** the failing marks above, light and dark.
@@ -91,7 +91,7 @@ First turn on System Settings → Keyboard → Keyboard navigation: in WKWebView
 4. Hover-only text: on the Pressure line and a status dot, does VoiceOver read the `aria-description` (WebKit's support for it is the question)? Then hover the log search with the mouse and ask again: is its help gone?
 5. Press Stop on a VM: is "Stopping…" announced, and where's the VO cursor after?
 6. **VM page:** the uPlot charts. Is the legend read as a table? Is there anything for the chart itself?
-7. **Images:** a disabled Remove. Is the reason ("In use…") read?
+7. **Images:** a Remove that can't be used. Does Tab stop on it, is it said to be dimmed, and is the reason ("In use…") read?
 8. **Popover** (from the menu bar): tabs announced as tabs, "1 of 3"? Are the rows read with their figures? The chart?
 9. **Settings:** toggle a checkbox. Does focus stay?
 10. **Log view:** Full window, then Escape. Where are you?

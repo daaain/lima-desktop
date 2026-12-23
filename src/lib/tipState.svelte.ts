@@ -1,9 +1,10 @@
 // The app's one tooltip, shared: Tooltip.svelte draws it and feeds it every element's `title`;
 // a component that reads out what's under the pointer itself (MemoryShare) calls `point` directly.
-import { Tips, type Shown } from './tips';
+import { Tips, type At, type Shown } from './tips';
 
 class Tooltip {
-  shown = $state<Shown | null>(null);
+  // Raw: replaced whole, and `target` is compared with the element itself.
+  shown = $state.raw<Shown | null>(null);
   #tips = new Tips({
     now: () => performance.now(),
     schedule: (fn, ms) => {
@@ -13,13 +14,33 @@ class Tooltip {
     render: (s) => (this.shown = s),
   });
 
-  /** See `Tips.point`. */
-  point(target: object | null, text: string | null, x = 0, y = 0) {
+  /** See `Tips`, as for the rest. */
+  point(target: Element | null, text: string | null, x: number, y: number) {
     this.#tips.point(target, text, x, y);
   }
 
+  focus(target: Element, text: string, at: At) {
+    this.#tips.focus(target, text, at);
+  }
+
+  say(target: Element, text: string | undefined) {
+    this.#tips.say(target, text);
+  }
+
+  blur() {
+    this.#tips.blur();
+  }
+
+  leave(target: Element) {
+    this.#tips.leave(target);
+  }
+
   hide() {
-    this.#tips.point(null, null, 0, 0);
+    this.#tips.clear();
+  }
+
+  get focused(): Element | null {
+    return this.#tips.focused as Element | null;
   }
 }
 

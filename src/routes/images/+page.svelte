@@ -28,6 +28,7 @@
   import { Ordering } from '$lib/ordering.svelte';
   import { glide, unfold } from '$lib/motion';
   import { detailId } from '$lib/opener';
+  import { textTip } from '$lib/textTip';
 
   const scope = $derived(podmanScope(live.snapshot));
   // Kept and followed app-wide from the start (podmanLists): the view opens on what's known.
@@ -73,6 +74,9 @@
   const rows = $derived(filterImages(all, { vm: vmFilter, query }));
   const vms = $derived(listed.map((p) => p.vm));
   const shown = $derived(vms.filter((vm) => vmFilter == null || vm === vmFilter));
+  const measureTip = $derived(shown.length === 0
+    ? 'Nothing to measure: no running VM here has listed its images'
+    : "What removing each image would free, from podman's system df. It walks every volume too, so it can take a few seconds");
 
   // Per VM: what it holds, what no container uses, and how full its disk is.
   const facts = $derived(
@@ -167,12 +171,14 @@
   </div>
 {/if}
 
-<!-- Refresh and Measure keep the focus as they work: `aria-disabled` while busy, not disabled. -->
+<!-- Refresh and Measure keep the focus as they work: `aria-disabled` while busy, not disabled, as
+     Measure is with nothing to measure, to say so. -->
 <div class="toolbar">
   <VmSelect vms={scope.running} value={vmFilter} onchange={(vm) => goto(withParam(page.url, 'vm', vm), { replaceState: true, keepFocus: true, noScroll: true })} />
   <input type="search" placeholder="Search name or id" aria-label="Search images" bind:value={query} />
   <button onclick={() => !images.loading && images.load()} aria-disabled={images.loading || undefined}>{images.loading ? 'Refreshing…' : 'Refresh'}</button>
-  <button onclick={() => !measured.measuring && measured.measure(shown)} disabled={shown.length === 0} aria-disabled={measured.measuring || undefined} title="What removing each image would free, from podman's system df. It walks every volume too, so it can take a few seconds">
+  <button onclick={() => !measured.measuring && shown.length && measured.measure(shown)} aria-disabled={measured.measuring || shown.length === 0 || undefined}
+    use:textTip={measureTip}>
     {measured.measuring ? 'Measuring…' : measuredAt ? 'Measure again' : 'Measure sizes'}
   </button>
   <span class="muted num">{rows.length} of {all.length}{#if measuredAt}{` · measured ${age(measuredAt / 1000)}`}{/if}</span>

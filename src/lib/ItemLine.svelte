@@ -6,6 +6,7 @@
   import { share } from './almanac';
   import { bytes } from './format';
   import Bar from './Bar.svelte';
+  import { textTip } from './textTip';
 
   let { name, title, second, secondTitle, size, frees, scale, sizeLabel, sizeTitle, used, usedText, usedTitle, removable, removeTitle, onremove, selected = false, controls, onselect }: {
     name: Snippet;
@@ -25,7 +26,10 @@
     /** Undefined: not known until measured. */
     used?: boolean;
     usedText: string; usedTitle?: string;
-    removable: boolean; removeTitle?: string; onremove: () => void;
+    removable: boolean;
+    /** What removing it does, or why it can't be: its Remove's tooltip. */
+    removeTitle?: string;
+    onremove: () => void;
     /** Whether its detail is open; `onselect` opens and closes it, `controls` is its id. */
     selected?: boolean; controls?: string; onselect?: () => void;
   } = $props();
@@ -64,10 +68,11 @@
     {#if used != null}<span class="dot" class:off={!used}></span>{/if}
     <span class:muted={!used}>{usedText}</span>
   </div>
-  <!-- Remove is named for its line too: a list has many. -->
+  <!-- Remove is named for its line too: a list has many. One that can't be used stays a Tab stop, to say why. -->
   <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
   <span class="acts" onclick={(e) => e.stopPropagation()}>
-    <button class="danger" disabled={!removable} title={removeTitle} aria-label={`Remove ${title}`} onclick={onremove}>Remove</button>
+    <button class="danger" aria-disabled={removable ? undefined : true} use:textTip={removeTitle} aria-label={`Remove ${title}`}
+      onclick={() => removable && onremove()}>Remove</button>
   </span>
 </div>
 

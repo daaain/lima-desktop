@@ -55,7 +55,7 @@
     });
     untrack(() => {
       showCard(el, card);
-      if (moved || tooltip.shown) tooltip.point(el, tipText(card), x, y);
+      if (moved || tooltip.shown?.target === el) tooltip.point(el, tipText(card), x, y);
       moved = false;
     });
   });
@@ -63,7 +63,10 @@
     moved = true;
     pointer = { el: e.currentTarget as HTMLElement, x: e.clientX, y: e.clientY };
   };
-  const leave = () => { pointer = null; tooltip.hide(); };
+  const leave = () => {
+    if (pointer) tooltip.leave(pointer.el);
+    pointer = null;
+  };
 </script>
 
 {#if drawn}

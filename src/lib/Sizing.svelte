@@ -7,11 +7,13 @@
   import { cpuHint, diskHint, memoryHint, type Hint } from './rightsize';
   import { inRange, type RangeKey } from './ranges';
   import { inOrder } from './inOrder';
+  import { whyNot } from './whyNot';
   import type { Marker } from './oom';
   import type { RichTip } from './richTip';
   import Bar from './Bar.svelte';
   import Chart from './Chart.svelte';
   import TipRows from './TipRows.svelte';
+  import { textTip } from './textTip';
 
   let { inst, entity, latest, from, to, over, oomEvents, stalls, eventsFor, series, markers, memoryParts, cpuParts, hints = $bindable([]) }: {
     inst: Instance; entity?: number; latest: Latest; from: number; to: number;
@@ -80,7 +82,10 @@
   const hint = (d: Hint['dimension']) => hints.find((h) => h.dimension === d);
   const stopped = $derived(inst.status === 'Stopped');
   const resizeLocked = $derived(locked(inst, 'resize'));
+  const fixed = $derived(whyNot(inst, 'resize'));
   const changed = $derived(cpus !== inst.cpus || memGiB * GiB !== inst.memory || diskGiB * GiB !== inst.disk);
+
+  const whyNotResize = $derived(fixed ?? (changed ? undefined : "It's this size already: change a figure first"));
 
   const memTotal = $derived(latest.mem_total ?? inst.memory);
   const diskUsed = $derived(latest.store_used ?? latest.disk_used);
@@ -89,13 +94,14 @@
   const pressure = $derived(pressureSentence(summary, summaryOver));
 
   function apply(h: Hint) {
-    if (h.suggest == null) return;
+    if (h.suggest == null || fixed) return;
     if (h.dimension === 'cpu') cpus = h.suggest;
     if (h.dimension === 'memory') memGiB = Math.round(h.suggest / GiB);
     if (h.dimension === 'disk') diskGiB = Math.max(diskGiB, Math.round(h.suggest / GiB));
   }
 
   async function resize() {
+    if (busy || whyNotResize) return;
     busy = true; error = null; done = false;
     try {
       await api.vmResize(inst.name, {
@@ -119,7 +125,7 @@
   <p class="verdict serif" class:hot={h?.verdict === 'grow'}>
     {h?.reason ?? 'Collecting history…'}
     {#if h?.suggest != null && (h.verdict === 'grow' || h.verdict === 'shrink')}
-      <button disabled={!stopped || resizeLocked} title={stopped ? undefined : 'Stop the VM to resize it'} onclick={() => apply(h)}>use {label(h)}</button>
+      <button aria-disabled={fixed ? true : undefined} use:textTip={fixed} onclick={() => apply(h)}>use {label(h)}</button>
     {/if}
   </p>
 {/snippet}
@@ -193,14 +199,15 @@
   </figure>
 </div>
 
+<!-- The note says why the figures can't be changed; the button, where Tab still comes to it, says so too. -->
 <section class="wash resize">
   <h2 class="head">Resize</h2>
   <form class="serif" onsubmit={(e) => { e.preventDefault(); resize(); }}>
     <span>Give it</span>
-    <input type="number" min="1" max="64" bind:value={cpus} disabled={!stopped || resizeLocked} aria-label="CPUs" /><span>CPUs,</span>
-    <input type="number" min="1" max="512" bind:value={memGiB} disabled={!stopped || resizeLocked} aria-label="Memory in GiB" /><span>GiB of memory and</span>
-    <input type="number" min={Math.round(inst.disk / GiB)} max="4096" bind:value={diskGiB} disabled={!stopped || resizeLocked} aria-label="Disk in GiB" /><span>GiB of disk.</span>
-    <button type="submit" disabled={!stopped || resizeLocked || !changed || busy}>{busy ? 'Resizing…' : 'Resize'}</button>
+    <input type="number" min="1" max="64" bind:value={cpus} disabled={!!fixed} aria-label="CPUs" /><span>CPUs,</span>
+    <input type="number" min="1" max="512" bind:value={memGiB} disabled={!!fixed} aria-label="Memory in GiB" /><span>GiB of memory and</span>
+    <input type="number" min={Math.round(inst.disk / GiB)} max="4096" bind:value={diskGiB} disabled={!!fixed} aria-label="Disk in GiB" /><span>GiB of disk.</span>
+    <button type="submit" aria-disabled={busy || whyNotResize ? true : undefined} use:textTip={whyNotResize}>{busy ? 'Resizing…' : 'Resize'}</button>
   </form>
   {#if resizeLocked}<p class="note">Resizing is left to {inst.marker.manager ?? 'another tool'}{inst.marker.hint ? ` — ${inst.marker.hint}` : ''}.</p>
   {:else if !stopped}<p class="note">Lima resizes a stopped VM; stop it to change its size. Disks only grow.</p>
