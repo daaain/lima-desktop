@@ -59,6 +59,21 @@ async function settingsCome(page, ok, timeout = 3000) {
   }
 }
 
+/** Waits until nothing on the page is moving. A detail unfolds from no height, and WebKit gives text with
+ * none as '' (`innerText`): on a slow machine, that's what a test reads if it doesn't wait. */
+const still = (page) => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running'));
+
+/** Waits until each VM's volumes are measured and their lines at rest. A measurement that lands while a line is
+ * pressed puts a bar where the mouse went down on "not measured", and the browser then makes no click of it. */
+const volumesMeasured = async (page) => {
+  await page.waitForFunction(() => {
+    // A VM may have none.
+    const vms = [...document.querySelectorAll('.lines.items section')].filter((vm) => vm.querySelector('.line'));
+    return vms.length > 0 && vms.every((vm) => vm.querySelector('.line .drawn'));
+  });
+  await still(page);
+};
+
 /** `init`, if given, runs in the page before the app does (after the fake backend is set up). */
 async function open(path, { dark = false, width = 1320, height = 900, init } = {}) {
   const context = await browser.newContext({
@@ -1477,6 +1492,7 @@ test("A container's detail says what it publishes, and opens a TCP port in the b
   await page.locator('.line', { has: page.locator('.name', { hasText: /^frontend/ }) }).first().click();
   const ports = page.locator('section.detail .ports li');
   await ports.first().waitFor();
+  await still(page);
   assert.deepEqual(
     (await ports.allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim()),
     [
@@ -1685,6 +1701,7 @@ test("An image's layers open under its line, config steps folded away, each laye
   // The image's detail (a layer's files are a detail inside it).
   const detail = page.locator('section.detail').first();
   await detail.locator('ol.steps li').first().waitFor();
+  await still(page);
   assert.equal(await line.locator('button.who').getAttribute('aria-expanded'), 'true');
   // Four layers in Dockerfile order, the base first; the three config steps only when asked for,
   // their wrapper taken off.
@@ -1752,9 +1769,11 @@ test('An image says what removing it frees, what goes with it and what keeps the
 
 test("A volume's files open under its line, a folder and a file at a time", async () => {
   const { page, errors, close } = await open('/volumes');
+  await volumesMeasured(page);
   await page.locator('.line', { has: page.locator('.name', { hasText: /^atlas_pgdata$/ }) }).first().click();
   const detail = page.locator('section.detail');
   await detail.getByRole('button', { name: 'pg_wal/' }).waitFor();
+  await still(page);
   // Folders first, then files; a file's size, a folder's none.
   const names = await detail.locator('.entries .name').allInnerTexts();
   assert.deepEqual(names, ['base/', 'pg_wal/', 'current', 'PG_VERSION', 'postgresql.conf', 'postmaster.pid']);
@@ -1810,10 +1829,12 @@ test('The same container, image, volume or file listed twice breaks no page', as
     ['/volumes', async (page) => {
       const line = page.locator('.line', { has: page.locator('.name', { hasText: /^atlas_pgdata$/ }) });
       await line.nth(1).waitFor();
+      await volumesMeasured(page);
       await line.first().click();
       // Both lines open, as one volume listed twice: the first one's files.
       const detail = page.locator('section.detail').first();
       await detail.locator('.entries .name', { hasText: 'a\uFFFD' }).nth(1).waitFor();
+      await still(page);
       assert.match(await detail.innerText(), /2 folders, 5 files, 1 link/);
     }],
     ['/menubar?tab=mem', async (page) => {
@@ -1883,6 +1904,7 @@ test("On Containers, a VM whose containers can't be drawn says so in its own gro
 
 test("A folder whose listing can't be drawn says so under its path, which still leads back", async () => {
   const { page, errors, close } = await open('/volumes', { init: drawingFails });
+  await volumesMeasured(page);
   await page.locator('.line', { has: page.locator('.name', { hasText: /^atlas_pgdata$/ }) }).first().click();
   const detail = page.locator('section.detail');
   await detail.getByRole('button', { name: 'base/' }).click();
@@ -1952,6 +1974,7 @@ test("A guest's names are shown as they are: what would hide or turn text round 
     ['/images', (page) => page.locator('.line .name', { hasText: 'app⟨U+202E⟩:latest' }).waitFor()],
     ['/volumes', async (page) => {
       await page.locator('.line .name', { hasText: 'data⟨U+202E⟩txt.exe' }).waitFor();
+      await volumesMeasured(page);
       await page.locator('.line', { has: page.locator('.name', { hasText: /^atlas_pgdata$/ }) }).first().click();
       const detail = page.locator('section.detail');
       await detail.locator('.entries .name', { hasText: 'notes⟨U+202E⟩txt.sh' }).waitFor();
@@ -2074,8 +2097,7 @@ test("A container's memory is drawn against its VM or its own limit, its peak fr
   await line('warehouse').click();
   const self = page.locator('section.detail .self');
   await self.waitFor();
-  // As it starts to unfold it has no height, and to WebKit so no text on show.
-  await page.waitForFunction((el) => el.innerText !== '', await self.elementHandle());
+  await still(page);
   assert.match(await self.innerText(), /^It uses less than a quarter of its peak in the last 24 h\.\n+\d+\.\d MiB now · peak 1[78]\.\d GiB in the last 24 h, 300\.0 MiB since it started 3 min ago\n+\d+\.\d MiB of the \d+\.\d MiB is the processes' own memory; the rest is file cache and kernel memory, most of which the VM can reclaim\.$/);
   assert.deepEqual(errors, []);
   await close();
@@ -2392,6 +2414,7 @@ test("Every page runs under the app's Content Security Policy, which refuses an 
       await page.locator('section .head button, section [aria-expanded]').first().click();
     });
     await visit('/volumes', async (page) => {
+      await volumesMeasured(page);
       await page.locator('.line', { has: page.locator('.name', { hasText: /^atlas_pgdata$/ }) }).first().click();
       await page.locator('section.detail').getByRole('button', { name: 'postgresql.conf' }).click();
       await page.locator('section.detail pre').waitFor();
@@ -2816,6 +2839,7 @@ test("A container's log and a volume's file are named regions the keyboard reach
   await close();
 
   const vol = await open('/volumes');
+  await volumesMeasured(vol.page);
   await vol.page.locator('.line', { has: vol.page.locator('.name', { hasText: /^atlas_pgdata$/ }) }).first().click();
   const files = vol.page.locator('section.detail');
   await files.getByRole('button', { name: 'postgresql.conf' }).click();
@@ -2854,6 +2878,7 @@ test("A list's order held under the keyboard lets go once the focus has gone, ev
 
 test("A step through a folder's files overtaken by another leaves the focus where the keyboard is", async () => {
   const { page, errors, close } = await open('/volumes');
+  await volumesMeasured(page);
   await page.locator('.line', { has: page.locator('.name', { hasText: /^atlas_pgdata$/ }) }).first().click();
   const detail = page.locator('section.detail');
   await detail.getByRole('button', { name: 'pg_wal/' }).waitFor();
