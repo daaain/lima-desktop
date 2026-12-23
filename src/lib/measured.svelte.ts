@@ -5,6 +5,7 @@
 import { api } from './api';
 import { imageOwnSizes } from './images';
 import { fromEachVm, type VmError } from './perVm';
+import { press } from './press';
 import { volumeUsage, type VolumeUsage } from './volumes';
 
 export interface Measurement {
@@ -39,6 +40,8 @@ class Measured {
     this.#pending++;
     const { ok, failed } = await fromEachVm(vms, api.systemDf);
     const at = Date.now();
+    // It re-sorts the lines, one of which may be being clicked.
+    await press.over();
     const next = { ...this.byVm };
     for (const { vm, value } of ok) next[vm] = { at, images: imageOwnSizes(value), volumes: volumeUsage(value) };
     for (const { vm } of failed) delete next[vm];
