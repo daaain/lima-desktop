@@ -1,4 +1,5 @@
-// The built UI in a real browser against the fake backend (fake-backend.js): each page says what
+// The built UI in WebKit, Tauri's engine on macOS and Linux (Playwright's own build of it, not
+// Safari), against the fake backend (fake-backend.js): each page says what
 // it should about the invented fleet, in light and dark, and is photographed for the README.
 //
 //   pnpm build && node --test e2e-ui/            screenshots into .snapshots/ui/
@@ -9,7 +10,7 @@ import { mkdir } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { chromium, webkit } from 'playwright';
+import { webkit } from 'playwright';
 import { configuredPolicy, serveAsTauri } from './tauri-csp.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -23,14 +24,6 @@ const NOW = new Date('2026-11-10T14:30:00Z');
 let server;
 let browser;
 
-/** WebKit, Tauri's engine on macOS and Linux, or null where Playwright's build of it isn't installed.
- * CI sets LD_WEBKIT=required, so that a test there fails for want of it rather than skipping unseen. */
-const launchWebkit = () =>
-  webkit.launch().catch((e) => {
-    if (process.env.LD_WEBKIT === 'required') throw e;
-    return null;
-  });
-
 before(async () => {
   await mkdir(shots, { recursive: true });
   if (await fetch(base).then((r) => r.ok, () => false)) throw new Error(`something already serves ${base}: set LD_UI_PORT to another port`);
@@ -43,7 +36,7 @@ before(async () => {
     if (i > 100 || server.exitCode != null) throw new Error(`vite preview didn't come up (run pnpm build first):\n${log}`);
     await new Promise((r) => setTimeout(r, 200));
   }
-  browser = await chromium.launch();
+  browser = await webkit.launch();
 });
 
 after(async () => {
@@ -67,8 +60,8 @@ async function settingsCome(page, ok, timeout = 3000) {
 }
 
 /** `init`, if given, runs in the page before the app does (after the fake backend is set up). */
-async function open(path, { dark = false, width = 1320, height = 900, init, on = browser } = {}) {
-  const context = await on.newContext({
+async function open(path, { dark = false, width = 1320, height = 900, init } = {}) {
+  const context = await browser.newContext({
     viewport: { width, height }, deviceScaleFactor: 1.5, colorScheme: dark ? 'dark' : 'light', locale: 'en-GB', timezoneId: 'UTC',
   });
   const page = await context.newPage();
@@ -1232,8 +1225,9 @@ test("A VM's page lists where its memory and CPU go under their bars, as their c
   assert.match(await memory.locator('.rows').innerText(), /64 open: Lima's own/);
   // A hairline between rows, so each figure reads with its own name and line: from the indent for
   // what runs the VM, under its own row.
-  const rules = await memory.locator('.rows .row').evaluateAll((rows) => rows.map((r) => [getComputedStyle(r).borderTopWidth, Math.round(r.getBoundingClientRect().left - r.parentElement.getBoundingClientRect().left) > 0]));
-  assert.deepEqual(rules, [['0px', false], ['1px', false], ['1px', true], ['1px', true], ['1px', true], ['1px', true], ['1px', false]]);
+  // Some width, not 1px: WebKit says a hairline as wide as it's drawn, a whole number of the screen's own pixels.
+  const rules = await memory.locator('.rows .row').evaluateAll((rows) => rows.map((r) => [parseFloat(getComputedStyle(r).borderTopWidth) > 0, Math.round(r.getBoundingClientRect().left - r.parentElement.getBoundingClientRect().left) > 0]));
+  assert.deepEqual(rules, [[false, false], [true, false], [true, true], [true, true], [true, true], [true, true], [true, false]]);
   // The bar is split as the overview's is, keeping its tick at the peak.
   const bar = memory.locator('.bar').first();
   assert.equal(await bar.locator('.inside').count(), 1);
@@ -2080,6 +2074,8 @@ test("A container's memory is drawn against its VM or its own limit, its peak fr
   await line('warehouse').click();
   const self = page.locator('section.detail .self');
   await self.waitFor();
+  // As it starts to unfold it has no height, and to WebKit so no text on show.
+  await page.waitForFunction((el) => el.innerText !== '', await self.elementHandle());
   assert.match(await self.innerText(), /^It uses less than a quarter of its peak in the last 24 h\.\n+\d+\.\d MiB now · peak 1[78]\.\d GiB in the last 24 h, 300\.0 MiB since it started 3 min ago\n+\d+\.\d MiB of the \d+\.\d MiB is the processes' own memory; the rest is file cache and kernel memory, most of which the VM can reclaim\.$/);
   assert.deepEqual(errors, []);
   await close();
@@ -2334,87 +2330,81 @@ test("A range whose charts fail to load shows none, not the previous range's", a
 
 // The app as Tauri serves a built one, under the policy in tauri.conf.json (tauri-csp.mjs): every
 // page draws, moves and opens what it should without the policy refusing anything, while what an
-// injected script would do (run inline code, reach a server) is refused. In Chromium, and in WebKit,
-// Tauri's engine on macOS and Linux, where it's installed (as CI does).
-for (const engine of ['chromium', 'webkit']) {
-  test(`Every page runs under the app's Content Security Policy, which refuses an injected script (${engine})`, async (t) => {
-    const policy = await configuredPolicy(join(root, 'src-tauri/tauri.conf.json'));
-    assert.ok(policy, 'tauri.conf.json sets no Content Security Policy');
-    const launched = engine === 'chromium' ? browser : await launchWebkit();
-    if (!launched) return t.skip("Playwright's WebKit isn't installed");
-    const served = await serveAsTauri(join(root, 'build'), policy);
-    const context = await launched.newContext({ viewport: { width: 1320, height: 900 }, locale: 'en-GB', timezoneId: 'UTC' });
-    try {
-      // The clock first, as open() has it: the fake backend reads the time as it loads.
-      await context.clock.setFixedTime(NOW);
-      await context.addInitScript({ path: join(root, 'e2e-ui/fake-backend.js') });
-      await context.addInitScript(() => {
-        window.__refused = [];
-        window.addEventListener('securitypolicyviolation', (e) => window.__refused.push(`${e.effectiveDirective} refused ${e.blockedURI || 'inline'}: ${e.sample}`), true);
+// injected script would do (run inline code, reach a server) is refused.
+test("Every page runs under the app's Content Security Policy, which refuses an injected script", async () => {
+  const policy = await configuredPolicy(join(root, 'src-tauri/tauri.conf.json'));
+  assert.ok(policy, 'tauri.conf.json sets no Content Security Policy');
+  const served = await serveAsTauri(join(root, 'build'), policy);
+  const context = await browser.newContext({ viewport: { width: 1320, height: 900 }, locale: 'en-GB', timezoneId: 'UTC' });
+  try {
+    // The clock first, as open() has it: the fake backend reads the time as it loads.
+    await context.clock.setFixedTime(NOW);
+    await context.addInitScript({ path: join(root, 'e2e-ui/fake-backend.js') });
+    await context.addInitScript(() => {
+      window.__refused = [];
+      window.addEventListener('securitypolicyviolation', (e) => window.__refused.push(`${e.effectiveDirective} refused ${e.blockedURI || 'inline'}: ${e.sample}`), true);
+    });
+    const visit = async (path, use) => {
+      const page = await context.newPage();
+      const errors = [];
+      page.on('pageerror', (e) => errors.push(String(e)));
+      page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+      const response = await page.goto(served.base + path);
+      assert.match(response.headers()['content-security-policy'], /script-src 'self' 'sha256-/, 'the inline scripts are hashed into the policy');
+      await use(page, errors);
+      await page.waitForTimeout(300);
+      assert.deepEqual(await page.evaluate(() => window.__refused), [], `${path}: what the policy refused`);
+      assert.deepEqual(errors, [], path);
+      await page.close();
+    };
+    await visit('/', async (page, errors) => {
+      // The page's own inline scripts ran (the theme's, and SvelteKit's start), its fonts and styles are in.
+      await page.locator('article .sketch:not(.empty)').first().waitFor();
+      await page.evaluate(() => document.fonts.ready);
+      assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('a.name')).fontFamily.includes('Newsreader')), true);
+      // A bar's card, placed by an inline style.
+      await page.locator('article .meter').first().locator('.bar').hover();
+      await page.locator('[role=tooltip]').first().waitFor();
+      // What an injected script would do is refused, and said (the refusals are reported a moment later).
+      const tried = await page.evaluate(async () => {
+        const s = document.createElement('script');
+        s.textContent = 'window.__ran = true';
+        document.head.append(s);
+        const fetched = await fetch('https://example.com/').then(() => 'fetched', () => 'refused');
+        return { ran: window.__ran ?? false, fetched };
       });
-      const visit = async (path, use) => {
-        const page = await context.newPage();
-        const errors = [];
-        page.on('pageerror', (e) => errors.push(String(e)));
-        page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
-        const response = await page.goto(served.base + path);
-        assert.match(response.headers()['content-security-policy'], /script-src 'self' 'sha256-/, 'the inline scripts are hashed into the policy');
-        await use(page, errors);
-        await page.waitForTimeout(300);
-        assert.deepEqual(await page.evaluate(() => window.__refused), [], `${path}: what the policy refused`);
-        assert.deepEqual(errors, [], path);
-        await page.close();
-      };
-      await visit('/', async (page, errors) => {
-        // The page's own inline scripts ran (the theme's, and SvelteKit's start), its fonts and styles are in.
-        await page.locator('article .sketch:not(.empty)').first().waitFor();
-        await page.evaluate(() => document.fonts.ready);
-        assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('a.name')).fontFamily.includes('Newsreader')), true);
-        // A bar's card, placed by an inline style.
-        await page.locator('article .meter').first().locator('.bar').hover();
-        await page.locator('[role=tooltip]').first().waitFor();
-        // What an injected script would do is refused, and said (the refusals are reported a moment later).
-        const tried = await page.evaluate(async () => {
-          const s = document.createElement('script');
-          s.textContent = 'window.__ran = true';
-          document.head.append(s);
-          const fetched = await fetch('https://example.com/').then(() => 'fetched', () => 'refused');
-          return { ran: window.__ran ?? false, fetched };
-        });
-        assert.deepEqual(tried, { ran: false, fetched: 'refused' });
-        await page.waitForFunction(() => window.__refused.length >= 2);
-        const refused = await page.evaluate(() => window.__refused.splice(0).map((r) => r.split(' ')[0]));
-        assert.deepEqual(refused.map((d) => d.replace(/-elem$/, '')).sort(), ['connect-src', 'script-src']);
-        assert.deepEqual(errors.splice(0).filter((e) => !/Content Security Policy|ERR_BLOCKED_BY_CSP/.test(e)), []);
-      });
-      await visit('/vm/harbor', async (page) => {
-        // uPlot's charts, a container's detail unfolding, its charts and log.
-        await page.locator('.uplot').first().waitFor();
-        await page.locator('.line').first().click();
-        await page.locator('.detail .uplot').first().waitFor();
-        await page.locator('.detail').getByRole('tab', { name: 'logs', exact: true }).click();
-        await page.locator('.ln').first().waitFor();
-      });
-      await visit('/containers', async (page) => {
-        await page.locator('.line').first().waitFor();
-        await page.locator('section .head button, section [aria-expanded]').first().click();
-      });
-      await visit('/volumes', async (page) => {
-        await page.locator('.line', { has: page.locator('.name', { hasText: /^atlas_pgdata$/ }) }).first().click();
-        await page.locator('section.detail').getByRole('button', { name: 'postgresql.conf' }).click();
-        await page.locator('section.detail pre').waitFor();
-      });
-      await visit('/images', (page) => page.locator('.line').first().waitFor());
-      await visit('/settings', (page) => page.getByRole('heading', { level: 1 }).waitFor());
-      // The popover's hatched patterns.
-      await visit('/menubar?tab=mem', (page) => page.locator('svg path.band.vm').first().waitFor());
-    } finally {
-      await context.close();
-      if (launched !== browser) await launched.close();
-      await served.close();
-    }
-  });
-}
+      assert.deepEqual(tried, { ran: false, fetched: 'refused' });
+      await page.waitForFunction(() => window.__refused.length >= 2);
+      const refused = await page.evaluate(() => window.__refused.splice(0).map((r) => r.split(' ')[0]));
+      assert.deepEqual(refused.map((d) => d.replace(/-elem$/, '')).sort(), ['connect-src', 'script-src']);
+      assert.deepEqual(errors.splice(0).filter((e) => !/Content Security Policy|ERR_BLOCKED_BY_CSP/.test(e)), []);
+    });
+    await visit('/vm/harbor', async (page) => {
+      // uPlot's charts, a container's detail unfolding, its charts and log.
+      await page.locator('.uplot').first().waitFor();
+      await page.locator('.line').first().click();
+      await page.locator('.detail .uplot').first().waitFor();
+      await page.locator('.detail').getByRole('tab', { name: 'logs', exact: true }).click();
+      await page.locator('.ln').first().waitFor();
+    });
+    await visit('/containers', async (page) => {
+      await page.locator('.line').first().waitFor();
+      await page.locator('section .head button, section [aria-expanded]').first().click();
+    });
+    await visit('/volumes', async (page) => {
+      await page.locator('.line', { has: page.locator('.name', { hasText: /^atlas_pgdata$/ }) }).first().click();
+      await page.locator('section.detail').getByRole('button', { name: 'postgresql.conf' }).click();
+      await page.locator('section.detail pre').waitFor();
+    });
+    await visit('/images', (page) => page.locator('.line').first().waitFor());
+    await visit('/settings', (page) => page.getByRole('heading', { level: 1 }).waitFor());
+    // The popover's hatched patterns.
+    await visit('/menubar?tab=mem', (page) => page.locator('svg path.band.vm').first().waitFor());
+  } finally {
+    await context.close();
+    await served.close();
+  }
+});
 
 // ---- Keyboard and screen readers (#28, docs/accessibility.md) ----
 
@@ -2439,6 +2429,11 @@ test('A labelled element keeps its tooltip as its description once the pointer h
   assert.deepEqual(errors, []);
   await close();
 });
+
+// The key that goes to the next control. On a Mac, WebKit's Tab alone skips buttons and links, as
+// Safari's does; Option+Tab never does (nor Tab with the Mac's Keyboard navigation on).
+const TAB = process.platform === 'darwin' ? 'Alt+Tab' : 'Tab';
+const SHIFT_TAB = process.platform === 'darwin' ? 'Alt+Shift+Tab' : 'Shift+Tab';
 
 // What has focus, by its label, else its text; BODY when nothing has.
 const focused = (page) =>
@@ -2465,7 +2460,7 @@ test("The popover's tabs are one Tab stop, chosen with the arrow keys, Home and 
   await page.keyboard.press('Home');
   assert.equal(await focused(page), 'Memory');
   // Tab leaves the row for the panel, not the next tab.
-  await page.keyboard.press('Tab');
+  await page.keyboard.press(TAB);
   assert.notEqual(await page.evaluate(() => document.activeElement?.getAttribute('role')), 'tab');
   assert.deepEqual(errors, []);
   await close();
@@ -2498,7 +2493,7 @@ test("An OOM kill's container is a button, so the keyboard opens its detail too,
   // The detail is further down the page, brought into view: the focus goes with it, to its heading,
   // so Tab goes on into the detail, not back in the table.
   await page.waitForFunction(() => document.activeElement?.matches('section.detail h3'));
-  await page.keyboard.press('Tab');
+  await page.keyboard.press(TAB);
   assert.ok(await page.evaluate(() => !!document.activeElement?.closest('section.detail')), 'Tab goes on in the detail');
   // A removed container has no detail to open, so it isn't a button.
   assert.equal(await page.locator('#oom tbody tr:not(.clickable) button').count(), 0);
@@ -2605,7 +2600,7 @@ test("A VM's Stop keeps focus while it works, and hands it to Start once the VM 
   await focusComesTo(page, 'Stop harbor');
   await changeSnapshot(page, 'harbor', 'stop');
   await focusComesTo(page, 'Start harbor');
-  await page.keyboard.press('Tab');
+  await page.keyboard.press(TAB);
   assert.equal(await focused(page), 'Delete harbor');
   // On its own page, the same buttons swap in place.
   await page.goto(`${base}/vm/lantern`);
@@ -2639,7 +2634,7 @@ test("A container's Stop keeps focus while it works and turns into Start, its li
   await changeSnapshot(page, 'atlas', ['atlas-graph-api-1', 'exited']);
   await focusComesTo(page, 'Start atlas-graph-api-1');
   assert.equal(await at(), before);
-  await page.keyboard.press('Tab');
+  await page.keyboard.press(TAB);
   assert.equal(await focused(page), 'Remove atlas-graph-api-1');
   // Focus gone from the list (to its search), it takes its place among the stopped.
   await page.getByRole('searchbox', { name: 'Search containers' }).focus();
@@ -2778,7 +2773,7 @@ test("Each step through a folder's files puts focus on what it opened: the first
   // Into a folder: its first entry, and Tab goes on down the list.
   await step(files.getByRole('button', { name: 'base/' }));
   await focusComesTo(page, '1/');
-  await page.keyboard.press('Tab');
+  await page.keyboard.press(TAB);
   assert.equal(await focused(page), '16384/');
   // A file that isn't text: what it is, said.
   await step(files.getByRole('button', { name: 'pg_filenode.map' }));
@@ -2872,7 +2867,7 @@ test("A step through a folder's files overtaken by another leaves the focus wher
   });
   await detail.getByRole('button', { name: 'base/' }).focus();
   await page.keyboard.press('Enter');
-  await page.keyboard.press('Tab');
+  await page.keyboard.press(TAB);
   assert.equal(await focused(page), 'pg_wal/');
   await page.keyboard.press('Enter');
   // base/'s answer, overtaken, isn't shown, and doesn't move the focus either.
@@ -2915,6 +2910,7 @@ test("A line opens from a button that is its whole left side, named by what's th
   await page.goto(`${base}/images`);
   const image = page.locator('.line', { has: page.locator('.name', { hasText: 'atlas_frontend' }) }).first();
   const imageOpener = image.locator('button[aria-expanded]');
+  await imageOpener.first().waitFor();
   assert.equal(await imageOpener.count(), 1);
   assert.equal(await image.getAttribute('role'), null);
   assert.ok((await imageOpener.innerText()).includes((await image.locator('.second').innerText()).trim()));
@@ -2959,11 +2955,9 @@ test("On a VM's page a container's opener is named by its name alone; what it's 
 
 /** Puts the focus on `control` as the Tab key does, from the control before it. */
 async function tabTo(page, control) {
-  // In WebKit on a Mac Tab alone skips buttons, as Safari does by default; Option+Tab doesn't.
-  const [back, on] = process.platform === 'darwin' && page.context().browser().browserType().name() === 'webkit' ? ['Alt+Shift+Tab', 'Alt+Tab'] : ['Shift+Tab', 'Tab'];
   await control.focus();
-  await page.keyboard.press(back);
-  await page.keyboard.press(on);
+  await page.keyboard.press(SHIFT_TAB);
+  await page.keyboard.press(TAB);
   assert.ok(await control.evaluate((el) => el === document.activeElement), 'Tab comes to it');
 }
 
@@ -3010,38 +3004,29 @@ test('A tooltip shows for what Tab comes to, beside it, until Escape or the focu
   await close();
 });
 
-// In WebKit too, where it's installed: what Escape does to a dialog is the engine's own.
-for (const engine of ['chromium', 'webkit']) {
-  test(`In the log's full window tooltips show over it, and Escape puts one away before it closes the window (${engine})`, async (t) => {
-    const launched = engine === 'chromium' ? browser : await launchWebkit();
-    if (!launched) return t.skip("Playwright's WebKit isn't installed");
-    try {
-      const { page, errors, close } = await open('/containers', { on: launched });
-      await page.locator('.line', { has: page.locator('.name', { hasText: /^frontend/ }) }).first().locator('button.who').click();
-      const detail = page.locator('section.detail');
-      await detail.getByRole('tab', { name: 'logs' }).click();
-      await detail.locator('.ln').first().waitFor();
-      await detail.getByRole('button', { name: 'Full window' }).click();
-      const win = page.locator('dialog.window');
-      await win.waitFor();
-      const tip = page.locator('[role=tooltip]');
-      await tabTo(page, win.getByRole('searchbox'));
-      await tip.waitFor({ timeout: 1000 });
-      assert.match(await tip.textContent(), /^Every word must be in a line/);
-      // A modal dialog is drawn over everything but what comes to the top layer after it.
-      assert.ok(await tip.evaluate((el) => el.matches(':popover-open')), 'it is in the top layer');
-      await page.keyboard.press('Escape');
-      await tip.waitFor({ state: 'detached', timeout: 1000 });
-      assert.ok(await win.isVisible(), 'the window stays');
-      await page.keyboard.press('Escape');
-      await win.waitFor({ state: 'hidden' });
-      assert.deepEqual(errors, []);
-      await close();
-    } finally {
-      if (launched !== browser) await launched.close();
-    }
-  });
-}
+test("In the log's full window tooltips show over it, and Escape puts one away before it closes the window", async () => {
+  const { page, errors, close } = await open('/containers');
+  await page.locator('.line', { has: page.locator('.name', { hasText: /^frontend/ }) }).first().locator('button.who').click();
+  const detail = page.locator('section.detail');
+  await detail.getByRole('tab', { name: 'logs' }).click();
+  await detail.locator('.ln').first().waitFor();
+  await detail.getByRole('button', { name: 'Full window' }).click();
+  const win = page.locator('dialog.window');
+  await win.waitFor();
+  const tip = page.locator('[role=tooltip]');
+  await tabTo(page, win.getByRole('searchbox'));
+  await tip.waitFor({ timeout: 1000 });
+  assert.match(await tip.textContent(), /^Every word must be in a line/);
+  // A modal dialog is drawn over everything but what comes to the top layer after it.
+  assert.ok(await tip.evaluate((el) => el.matches(':popover-open')), 'it is in the top layer');
+  await page.keyboard.press('Escape');
+  await tip.waitFor({ state: 'detached', timeout: 1000 });
+  assert.ok(await win.isVisible(), 'the window stays');
+  await page.keyboard.press('Escape');
+  await win.waitFor({ state: 'hidden' });
+  assert.deepEqual(errors, []);
+  await close();
+});
 
 /** Tab comes to `control`, which can't be used: it says `why`, in its tooltip and its description, and Enter does nothing. */
 async function saysWhyNot(page, control, why) {

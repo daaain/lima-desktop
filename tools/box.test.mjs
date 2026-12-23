@@ -14,3 +14,20 @@ test("the box image's Playwright is package.json's", () => {
   assert.ok(baked, 'box.Dockerfile has ARG PLAYWRIGHT_VERSION');
   assert.equal(baked, pinned, 'bump ARG PLAYWRIGHT_VERSION in box.Dockerfile with package.json');
 });
+
+// The browsers the box can't fetch for itself, each for what's run in it.
+test('the box image has the browsers its recipes use, and may fetch them as it is built', () => {
+  const baked = /playwright@\S+ install (.*?)(?: \\)?$/m.exec(read('box.Dockerfile'))?.[1].split(' ');
+  const hosts = read('foldyard.toml');
+  for (const [file, host] of [
+    ['e2e-ui/ui.test.mjs', { webkit: 'playwright.download.prss.microsoft.com' }],
+    ['tools/menubar-readme.mjs', { chromium: 'storage.googleapis.com' }],
+  ]) {
+    const used = /^import \{ (.*) \} from 'playwright';$/m.exec(read(file))?.[1].split(', ');
+    assert.deepEqual(used, Object.keys(host), `the browsers ${file} uses`);
+    for (const browser of used) {
+      assert.ok(baked?.includes(browser), `box.Dockerfile installs ${browser}, for ${file}`);
+      assert.match(hosts, new RegExp(`host = "${host[browser].replaceAll('.', '\\.')}", when = "build"`));
+    }
+  }
+});

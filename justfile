@@ -84,6 +84,8 @@ e2e-clean:
 # The built UI in a real browser against the fake backend (e2e-ui/): what each page says, in light and dark; screenshots into .snapshots/ui/ (CI publishes them for the README)
 ui-e2e:
     pnpm build
+    # Baked into the dev box, which can't fetch it.
+    [ -n "${IN_DEVBOX:-}" ] || pnpm exec playwright install webkit
     node --test e2e-ui/ui.test.mjs
 
 # Does the UI keep memory it should give back? A page (default: the overview) in headless WebKit against the fake backend, a poll a tick; fails above 25 MB per 1000 ticks (DEVELOPMENT.md)
@@ -98,6 +100,7 @@ icon:
     set -euo pipefail
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
+    pnpm exec playwright install --only-shell chromium
     node tools/app-icon.mjs "$tmp/app-icon.png"
     pnpm tauri icon "$tmp/app-icon.png" -o "$tmp/icons" >/dev/null
     # Only the sizes the app already ships (tauri icon also makes Android and iOS sets).
@@ -114,6 +117,7 @@ readme-menubar:
     trap 'rm -rf "$items"' EXIT
     (cd src-tauri && LD_MENUBAR_README="$items" cargo test -q --lib menubar_readme -- --ignored)
     pnpm build
+    pnpm exec playwright install --only-shell chromium
     node tools/menubar-readme.mjs "$items" docs/img
 
 # The README's Linux menu bar pictures (docs/img/menubar-linux*.webp, committed): the items as the app draws them for a light and a dark panel, in a real panel's tray (xfce4-panel under Xvfb, tools/linux-panel.sh), with the popover where Linux opens it. Drawn in the dev box (started if it's down), which has what it needs; on Linux with no fy, here
