@@ -198,7 +198,7 @@
         n: lines.length, tail: fetched.tail, over: fetched.over && theLast(fetched.over), tooMuch: fetched.tooMuch,
         paged: pages.n ? { from: lines[0]?.at ?? null, more: pages.more, full: pages.full, stuck: pages.more && !pages.added } : undefined,
       })}
-      {#if earlier}<button class="more" onclick={fetchEarlier} disabled={paging}>Fetch earlier</button>{/if}
+      {#if earlier}<button class="more" onclick={fetchEarlier} aria-disabled={paging || undefined}>Fetch earlier</button>{/if}
       {#if more}<button class="more" onclick={() => (tail = more!)}>Fetch up to {more.toLocaleString('en-GB')}</button>{/if}
       {#if filtering}<span class="shown">{shownSentence(shown.length, lines.length, drawn.length)}</span>{/if}
     </p>
@@ -249,7 +249,7 @@
   .note { display: flex; gap: 0.6rem; align-items: baseline; flex-wrap: wrap; font-size: 0.8rem; }
   .shown { color: var(--fg); }
   .more { height: auto; padding: 0; border: 0; border-radius: 0; font-size: inherit; color: var(--accent); background: none; }
-  .more:hover:not(:disabled) { text-decoration: underline; }
+  .more:hover:not([aria-disabled='true']) { text-decoration: underline; }
 
   .log {
     position: relative; max-height: 26rem; overflow: auto; overscroll-behavior: contain; background: var(--bg); padding: 0.75rem 0.75rem 0.75rem 0.4rem;

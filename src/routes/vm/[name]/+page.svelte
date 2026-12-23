@@ -26,6 +26,7 @@
   import { Ordering } from '$lib/ordering.svelte';
   import { folds } from '$lib/folds.svelte';
   import { glide, unfold } from '$lib/motion';
+  import { textTip } from '$lib/textTip';
 
   const name = $derived(decodeURIComponent(page.params.name ?? ''));
   const vm = $derived(live.vm(name));
@@ -194,6 +195,7 @@
     });
   }
 
+  const whyNotDf = $derived(vm?.instance.status === 'Running' ? undefined : 'Start the VM to see its disk usage');
   async function loadDf() {
     try {
       df = await api.systemDf(name);
@@ -306,7 +308,7 @@
   <section class="panel containers">
     <div class="title small">
       <h2 class="head">{i.status === 'Running' ? containersSentence(vm.containers) : 'Start the VM to see its containers.'}</h2>
-      <button onclick={loadDf} disabled={i.status !== 'Running'}>Disk usage</button>
+      <button onclick={() => !whyNotDf && loadDf()} aria-disabled={whyNotDf ? true : undefined} use:textTip={whyNotDf}>Disk usage</button>
     </div>
     {#if df}
       <p class="note num">images {bytes(dfTotal('Images'))} · containers {bytes(dfTotal('Containers', 'RWSize'))} · volumes {bytes(dfTotal('Volumes', 'Size'))}</p>
