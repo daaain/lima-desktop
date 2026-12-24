@@ -29,7 +29,8 @@ export class Press {
   }
 
   #begin() {
-    this.#end();
+    // After a press never heard to end, what waited for it waits for this one.
+    this.#resume();
     this.#down = true;
     this.#longest = setTimeout(() => this.#end(), LONGEST_MS);
     this.#stopped = this.moving().filter((a) => a.playState === 'running');
@@ -42,12 +43,16 @@ export class Press {
   }
 
   #end() {
-    clearTimeout(this.#longest);
+    this.#resume();
     this.#down = false;
+    for (const go of this.#waiting.splice(0)) go();
+  }
+
+  #resume() {
+    clearTimeout(this.#longest);
     // One cancelled meanwhile (its line has gone) would start again.
     for (const a of this.#stopped) if (a.playState === 'paused') a.play();
     this.#stopped = [];
-    for (const go of this.#waiting.splice(0)) go();
   }
 
   /** Resolves at once with no button down; else once it's up and its click handled, or can't be a click. */

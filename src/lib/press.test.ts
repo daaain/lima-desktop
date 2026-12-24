@@ -100,6 +100,18 @@ describe('Press', () => {
     expect(gliding.playState).toBe('running');
   });
 
+  it("keeps what waits through a second press, when the first one's end was never heard", async () => {
+    page.dispatchEvent(down());
+    wait();
+    await vi.advanceTimersByTimeAsync(500);
+    page.dispatchEvent(down());
+    await vi.advanceTimersByTimeAsync(LONGEST_MS - 1);
+    expect(done).not.toHaveBeenCalled();
+    page.dispatchEvent(new Event('pointerup'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(done).toHaveBeenCalled();
+  });
+
   it('counts a second press afresh, not cut short by the first', async () => {
     page.dispatchEvent(down());
     page.dispatchEvent(new Event('pointerup'));
