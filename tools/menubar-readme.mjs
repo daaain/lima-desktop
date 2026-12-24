@@ -20,7 +20,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { chromium } from 'playwright';
+import { webkit } from 'playwright';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -185,7 +185,7 @@ await mkdir(outDir, { recursive: true });
 if (await fetch(base).then((r) => r.ok, () => false)) throw new Error(`something already serves ${base}: set LD_UI_PORT to another port`);
 const server = spawn('pnpm', ['exec', 'vite', 'preview', '--port', String(PORT), '--strictPort', '--host', '127.0.0.1'], { cwd: root, stdio: 'ignore' });
 const work = await mkdtemp(join(tmpdir(), 'menubar-readme-'));
-const browser = await chromium.launch();
+const browser = await webkit.launch();
 try {
   for (let i = 0; !(await fetch(base).then((r) => r.ok, () => false)); i++) {
     if (i > 100 || server.exitCode != null) throw new Error("vite preview didn't come up (run pnpm build first)");

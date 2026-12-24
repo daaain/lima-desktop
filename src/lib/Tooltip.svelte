@@ -142,6 +142,7 @@
   .tip {
     position: fixed; z-index: 100; pointer-events: none; max-width: 24rem; white-space: pre-line;
     inset: auto; margin: 0; border: 0; overflow: visible; /* a popover's own, undone */
+    width: max-content; /* its own, not what's left of the page beside it: where it goes depends on it */
     background: var(--fg); color: var(--bg); font-size: 0.75rem; line-height: 1.4; padding: 0.35rem 0.55rem; border-radius: 4px;
   }
   /* A card: on the page's own ground (its bar and swatches drawn as on the page), set off by a
