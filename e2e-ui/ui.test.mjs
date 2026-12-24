@@ -2021,6 +2021,9 @@ test("A click on a volume's line opens it, though the sizes come in while the mo
 
 // Snapshots wait, once `hold()` is called, for `land()`, and from then on frontend and atlas use a fiftieth of the memory.
 function reSortOnLanding() {
+  window.__pace = (rate) => { for (const a of document.getAnimations()) a.playbackRate = rate; };
+  // Heard before the app hears it.
+  window.addEventListener('pointerdown', () => window.__pace(1), true);
   localStorage.setItem('order:vms', 'memory');
   let holding = false;
   const landed = new Promise((r) => { window.__land = r; });
@@ -2053,10 +2056,10 @@ test('A click reaches the line it was pressed on, though a poll re-sorts the lis
       const was = await top();
       if (when === 'just before it') {
         await page.evaluate(() => window.__land());
-        // Slowed, to be aimed at, once it's off.
+        // Once it's off, held to be aimed at, and off again as the button goes down.
         await page.waitForFunction(([e, was]) => {
           if (Math.abs(e.getBoundingClientRect().top - was) <= 5) return false;
-          for (const a of document.getAnimations()) a.playbackRate = 0.1;
+          window.__pace(0);
           return true;
         }, [await on.elementHandle(), was]);
       }
