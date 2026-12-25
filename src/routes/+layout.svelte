@@ -20,11 +20,25 @@
     api.settings().then((s) => theme.apply(s.theme), () => {});
   });
   if (!popover) followPodman();
+
+  // The skip link's: past the masthead, to the page's own content. By hand, not by the link's `#main`,
+  // which would go in the page's address and its history. Focusable only while it has the focus, or a
+  // click on any text in it would focus the whole of it.
+  let main = $state<HTMLElement>();
+  function skip(e: MouseEvent) {
+    e.preventDefault();
+    if (!main) return;
+    main.tabIndex = -1;
+    main.focus();
+  }
+  // Not as the window goes to the background, the focus still here.
+  const left = () => document.activeElement !== main && main?.removeAttribute('tabindex');
 </script>
 
 {#if popover}
   {@render children()}
 {:else}
+<a class="skip" href="#main" onclick={skip}>Skip to main content</a>
 <div class="app">
   <Masthead />
   {#if live.snapshot?.limaProblem}
@@ -33,7 +47,7 @@
   {#if live.error}
     <p class="banner">Backend: {live.error}</p>
   {/if}
-  <main>{@render children()}</main>
+  <main id="main" bind:this={main} onblur={left}>{@render children()}</main>
 </div>
 {/if}
 <Tooltip />
@@ -109,6 +123,15 @@
   :global(.badge.managed) { color: var(--accent); border-color: var(--accent); }
   :global(.badge.alert) { color: var(--alert); border-color: var(--alert); }
   :global(.error) { color: var(--alert); font-size: 0.9rem; overflow-wrap: anywhere; margin: 0; }
+
+  /* Out of sight until Tab comes to it, first of all; then a button over the masthead's corner. */
+  .skip {
+    position: fixed; top: 0.6rem; left: 0.6rem; z-index: 10; padding: 0.55rem 1rem; border-radius: 1.15rem;
+    background: var(--fg); color: var(--bg); font-size: 0.9rem;
+  }
+  .skip:not(:focus) { clip-path: inset(50%); width: 1px; height: 1px; padding: 0; overflow: hidden; white-space: nowrap; }
+  /* A place to go on from, not a control: a ring round the whole page would say nothing. */
+  main:focus { outline: none; }
 
   .app { max-width: 1184px; margin: 0 auto; padding: 0 2rem 4rem; }
   .banner { margin: 1rem 0 0; padding: 0.6rem 1rem; background: color-mix(in srgb, var(--alert) 10%, transparent); color: var(--alert); }

@@ -22,7 +22,8 @@
   import OrderPicker from '$lib/OrderPicker.svelte';
   import SortHead from '$lib/SortHead.svelte';
   import { glide, unfold } from '$lib/motion';
-  import { detailId } from '$lib/opener';
+  import { keepPlace } from '$lib/keepPlace';
+  import { closeOnEscape, detailId } from '$lib/opener';
   import { focusWithin } from '$lib/focusWithin';
   import { Held } from '$lib/heldOrder';
   import { Ordering } from '$lib/ordering.svelte';
@@ -147,7 +148,8 @@
     {#each rows as { vm, c }, i (keys[i])}
       {@const key = keyOf(vm, c.id)}
       {@const detail = detailId(keys[i])}
-      <div animate:glide>
+      <!-- svelte-ignore a11y_no_static_element_interactions -->
+      <div data-line animate:glide onkeydown={(e) => key in open && closeOnEscape(e, detail, () => close(key))}>
         <ContainerLine {vm} {c} history={history.get(lineHistory(vm, c))} vmHistory={history.get(g.live?.entity)} vmCpus={g.live?.instance.cpus ?? 1} vmMemory={g.live?.instance.memory ?? 0} second="image"
           now={live.snapshot?.updated} selected={key in open} controls={detail} onselect={() => toggle(key)} onerror={(e) => (actionError = e)} />
         {#if open[key] != null}
@@ -158,7 +160,7 @@
       </div>
     {/each}
   {/snippet}
-  <div class="lines" bind:this={list} onfocusin={() => focusMoved++} onfocusout={() => focusMoved++}>
+  <div class="lines" bind:this={list} use:keepPlace onfocusin={() => focusMoved++} onfocusout={() => focusMoved++}>
     {#each groups as g (g.vm)}
       {@const listed = listsLines({ folded: vmFolds.containers.has(g.vm), searching: searching || urlFilter.vm != null })}
       <section animate:glide>

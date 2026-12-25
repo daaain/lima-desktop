@@ -132,7 +132,8 @@
         </p>
       {/snippet}
       {#each running as vm (vm.instance.name)}
-        <article class="row vm" animate:glide>
+        <!-- Named here, not by the link in it, which isn't there when the row can't be drawn. -->
+        <article class="row vm" aria-label={vm.instance.name} animate:glide>
           <!-- One VM's report that can't be drawn leaves its row saying so, not the window blank. -->
           <Guarded said={`Something ${vm.instance.name} reported couldn't be drawn.`} retry={vm}>
             {@const i = vm.instance}

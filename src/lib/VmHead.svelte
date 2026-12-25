@@ -88,6 +88,9 @@
   .said strong { font-size: 1rem; font-weight: 600; white-space: nowrap; }
   .said strong .label { font-weight: 400; }
   .said .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* What the keyboard goes back up to stops clear of it, not under it: its height with a sentence of
+     two lines and a stalled VM's words, and a focus ring. */
+  @media (min-width: 861px) { :global(html:has(.vm-head)) { scroll-padding-top: 8.5rem; } }
   @media (max-width: 860px) {
     .vm-head { position: static; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); row-gap: 0.5rem; }
     .head { grid-column: 1 / -1; }

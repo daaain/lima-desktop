@@ -112,6 +112,8 @@ for (const dark of [false, true]) {
     // ember has stopped answering, which outranks the two VMs past three quarters.
     assert.equal(await page.getByRole('heading', { level: 1 }).innerText(), "ember isn't answering.");
     const atlas = page.locator('article', { hasText: 'atlas' }).first();
+    // Each VM's part of the page is named for it.
+    assert.equal(await page.getByRole('article', { name: 'atlas', exact: true }).count(), 1);
     // Pressure is work waiting: "stalled" is kept for a VM that has stopped answering.
     assert.match(await atlas.innerText(), /\d+ % · waiting \d+\.\d %/);
     assert.doesNotMatch(await atlas.innerText(), /· stalled/);
@@ -1710,7 +1712,11 @@ test("An image's layers open under its line, config steps folded away, each laye
   assert.equal(await steps.count(), 4);
   assert.match(await steps.first().innerText(), /debian\.sh --arch arm64/);
   assert.match(await steps.last().innerText(), /COPY \. \/app/);
-  await detail.getByRole('button', { name: 'Show 3 config steps' }).click();
+  const config = detail.getByRole('button', { name: 'Show 3 config steps' });
+  assert.equal(await config.getAttribute('aria-expanded'), 'false');
+  assert.equal(await config.getAttribute('aria-controls'), await detail.locator('ol.steps').getAttribute('id'));
+  await config.click();
+  assert.equal(await detail.getByRole('button', { name: 'Hide 3 config steps' }).getAttribute('aria-expanded'), 'true');
   assert.equal(await steps.count(), 7);
   assert.match(await steps.first().innerText(), /debian\.sh --arch arm64/);
   assert.match(await steps.last().innerText(), /^config\s+CMD \["node", "server\.js"\]/);
@@ -3186,6 +3192,290 @@ test("Closing a container's detail, an image's layers or a volume's files gives 
   await opensAndCloses(/^atlas_pgdata$/);
   assert.deepEqual(errors, []);
   await close();
+});
+
+test('Escape in an open detail or on its line closes it, focus back on its line, and nothing does from elsewhere', async () => {
+  const { page, errors, close } = await open('/containers');
+  const line = (name) => page.locator('.line', { has: page.locator('.name', { hasText: name }) }).first();
+  const opener = (name) => line(name).locator('button.who');
+  const opens = async (name) => {
+    await opener(name).focus();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction((el) => el.getAttribute('aria-expanded') === 'true', await opener(name).elementHandle());
+    await still(page);
+    return page.locator(`[id="${await opener(name).getAttribute('aria-controls')}"]`);
+  };
+  const expanded = (name) => opener(name).getAttribute('aria-expanded');
+  const closesFrom = async (name, control) => {
+    await control.focus();
+    await page.keyboard.press('Escape');
+    assert.equal(await expanded(name), 'false', `Escape closes ${name}`);
+    assert.ok(await opener(name).evaluate((el) => el === document.activeElement), `focus is back on ${name}'s line`);
+    await page.waitForFunction(() => document.querySelectorAll('section.detail').length === 0);
+  };
+  const frontend = /^frontend/;
+  await closesFrom(frontend, (await opens(frontend)).getByRole('tab', { name: 'metrics' }));
+  await opens(frontend);
+  await closesFrom(frontend, opener(frontend));
+  // From the line's other buttons too, the focus staying where it is.
+  await opens(frontend);
+  const stop = line(frontend).getByRole('button', { name: /^Stop / });
+  await stop.focus();
+  await page.keyboard.press('Escape');
+  assert.equal(await expanded(frontend), 'false');
+  assert.ok(await stop.evaluate((el) => el === document.activeElement), 'focus stays on Stop');
+  // From elsewhere, another line too, it closes nothing.
+  const detail = await opens(frontend);
+  for (const elsewhere of [page.getByRole('checkbox', { name: 'running only' }), opener(/^graph-api/)]) {
+    await elsewhere.focus();
+    await page.keyboard.press('Escape');
+    assert.equal(await expanded(frontend), 'true');
+  }
+  // In the log's search it clears the words, or does nothing, as a field's Escape does.
+  await detail.getByRole('tab', { name: 'logs' }).focus();
+  await page.keyboard.press('Enter');
+  await detail.locator('.ln').first().waitFor();
+  const search = detail.getByRole('searchbox', { name: 'Search the log' });
+  await search.fill('error');
+  for (let i = 0; i < 2; i++) {
+    await page.keyboard.press('Escape');
+    assert.equal(await expanded(frontend), 'true', "a field's Escape is its own");
+  }
+  // The log's full window closes, and the detail it came from doesn't close with it.
+  await detail.getByRole('button', { name: 'Full window' }).focus();
+  await page.keyboard.press('Enter');
+  const win = page.getByRole('dialog', { name: /frontend-1's log$/ });
+  await win.waitFor();
+  await page.keyboard.press('Escape');
+  await win.waitFor({ state: 'hidden' });
+  await focusComesTo(page, 'Full window');
+  assert.equal(await expanded(frontend), 'true', 'only the window closes');
+  // A tooltip goes first.
+  await tabTo(page, detail.getByRole('button', { name: 'Full window' }));
+  await page.locator('[role=tooltip]').waitFor({ timeout: 1000 });
+  await page.keyboard.press('Escape');
+  assert.equal(await expanded(frontend), 'true', 'the tooltip goes first');
+  await page.keyboard.press('Escape');
+  assert.equal(await expanded(frontend), 'false');
+  // A VM's page alike.
+  await page.goto(`${base}/vm/harbor`);
+  await closesFrom(/^harbor-devbox/, (await opens(/^harbor-devbox/)).getByRole('tab', { name: 'metrics' }));
+  // A volume's files too.
+  await page.goto(`${base}/volumes`);
+  await volumesMeasured(page);
+  const files = await opens(/^atlas_pgdata$/);
+  await closesFrom(/^atlas_pgdata$/, files.getByRole('button', { name: 'pg_wal/' }));
+  // In an image's layers, a layer's files close first, the focus back on their step; then the layers.
+  await page.goto(`${base}/images`);
+  const layers = await opens('atlas_frontend');
+  const step = layers.locator('.step', { hasText: 'npm ci' });
+  await step.focus();
+  await page.keyboard.press('Enter');
+  await layers.locator('.files').getByRole('button', { name: 'var/' }).focus();
+  await page.keyboard.press('Escape');
+  assert.equal(await step.getAttribute('aria-expanded'), 'false');
+  assert.ok(await step.evaluate((el) => el === document.activeElement), "focus is back on the layer's step");
+  assert.equal(await expanded('atlas_frontend'), 'true', 'the layers stay');
+  await closesFrom('atlas_frontend', step);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+// From here on images, volumes and containers a test puts in `__gone` (a tag, a name) are listed no more, once
+// a Remove is pressed and `__land()` called, and what was asked to go is confirmed.
+function removals() {
+  window.confirm = () => true;
+  window.__gone = new Set();
+  const landed = new Promise((r) => { window.__land = r; });
+  const left = (list, name) => list.filter((x) => !window.__gone.has(name(x)));
+  let removed = false;
+  window.__fakeAnswer = async (cmd, args, answer) => {
+    if (cmd === 'image_remove' || cmd === 'volume_remove' || cmd === 'container_action') removed = true;
+    else if (removed && (cmd === 'images' || cmd === 'volumes')) {
+      await landed;
+      return left(answer, (x) => x.name ?? x.tags[0]);
+    } else if (removed && cmd === 'snapshot') {
+      await landed;
+      return { ...answer, vms: answer.vms.map((v) => ({ ...v, containers: left(v.containers, (c) => c.name) })) };
+    }
+    return answer;
+  };
+}
+// The lines whose name has `name` in it.
+const lineOf = (page, name) => page.locator('.line', { has: page.locator('.name', { hasText: name }) });
+// The names of the lines under `vm`, in order.
+const namesUnder = (page, vm) =>
+  page.locator('.lines section', { has: page.locator('h2 a', { hasText: vm }) }).locator('.line .name').allInnerTexts();
+
+test("Removing an image, a volume or a container puts focus on the next line, else the one before, else the VM's fold", async () => {
+  const removing = async (path, name, gone, comesTo) => {
+    const { page, errors, close } = await open(path, { init: removals });
+    await lineOf(page, name).first().waitFor();
+    if (/images|volumes/.test(path)) await page.getByRole('button', { name: 'Measure again' }).waitFor();
+    await still(page);
+    await page.evaluate((gone) => gone.forEach((g) => window.__gone.add(g)), gone);
+    await lineOf(page, name).getByRole('button', { name: /^Remove / }).focus();
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(200);
+    await page.evaluate(() => window.__land());
+    await lineOf(page, name).waitFor({ state: 'detached' });
+    // Where it went, by its line's name, or the control's own.
+    const at = () => page.evaluate(() => document.activeElement.closest('.line') && document.activeElement.matches('.who')
+      ? document.activeElement.querySelector('.name').textContent : document.activeElement === document.body ? 'BODY' : document.activeElement.getAttribute('aria-label') ?? document.activeElement.textContent);
+    assert.equal(await at(), comesTo, `${path}, ${name}`);
+    // And there it stays as the VM is measured again.
+    await page.waitForTimeout(800);
+    assert.equal(await at(), comesTo, `${path}, ${name}, a while later`);
+    assert.deepEqual(errors, []);
+    await close();
+  };
+  const listed = async (path, vm) => {
+    const { page, close } = await open(path);
+    await page.locator('.line').first().waitFor();
+    if (path !== '/containers') await page.getByRole('button', { name: 'Measure again' }).waitFor();
+    await still(page);
+    const names = await namesUnder(page, vm);
+    await close();
+    return names;
+  };
+  const volumes = await listed('/volumes', 'quill');
+  assert.equal(volumes[0], 'quill_target');
+  await removing('/volumes', 'quill_target', ['quill_target'], volumes[1]);
+  // The last one: the one before it, here the only other, as the unused anonymous one goes with it.
+  await removing('/volumes', volumes[1], [volumes[1], 'quill_cargo'], 'quill_target');
+  await removing('/volumes', 'quill_target', volumes, "Fold quill's volumes away");
+  const images = await listed('/images', 'atlas');
+  const tagged = images.indexOf('localhost/atlas_ledger:2026-10-28');
+  assert.ok(tagged >= 0);
+  await removing('/images', 'atlas_ledger:2026-10-28', ['localhost/atlas_ledger:2026-10-28'], images[tagged + 1]);
+  const containers = await listed('/containers', 'atlas');
+  const devbox = containers.indexOf('atlas-devbox');
+  assert.ok(devbox >= 0);
+  await removing('/containers', 'atlas-devbox', ['atlas-devbox'], containers[devbox + 1] ?? containers[devbox - 1]);
+  // On a VM's page the list goes with its last line, and the button by its heading stays.
+  await removing('/vm/quill', 'wasm-build', ['quill-devbox', 'wasm-build'], 'Disk usage');
+});
+
+test('A line gone or moved takes no focus from where the keyboard has gone since, and one that only moved keeps it', async () => {
+  const { page, errors, close } = await open('/volumes', { init: removals });
+  await volumesMeasured(page);
+  const remove = lineOf(page, 'quill_target').getByRole('button', { name: 'Remove quill_target' });
+  await page.evaluate(() => window.__gone.add('quill_target'));
+  await remove.focus();
+  await page.keyboard.press('Enter');
+  const search = page.getByRole('searchbox', { name: 'Search volumes' });
+  await search.focus();
+  await page.evaluate(() => window.__land());
+  await lineOf(page, 'quill_target').waitFor({ state: 'detached' });
+  await page.waitForTimeout(200);
+  assert.equal(await focused(page), 'Search volumes');
+  // Nor is one put down picked up again.
+  await lineOf(page, 'quill_cargo').locator('button.who').focus();
+  await page.evaluate(() => { document.activeElement.blur(); window.__gone.add('quill_cargo'); });
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await lineOf(page, 'quill_cargo').waitFor({ state: 'detached' });
+  await page.waitForTimeout(200);
+  assert.equal(await lineOf(page, '').evaluateAll((ls) => ls.some((l) => l.contains(document.activeElement))), false);
+  // A measurement that puts the focus's own line elsewhere leaves the focus on it.
+  await lineOf(page, 'atlas_cache').locator('button.who').focus();
+  const at = async () => (await namesUnder(page, 'atlas')).indexOf('atlas_cache');
+  const before = await at();
+  await page.evaluate(() => {
+    const was = window.__fakeAnswer;
+    window.__fakeAnswer = async (cmd, args, answer) => {
+      const a = await was(cmd, args, answer);
+      return cmd !== 'system_df' ? a : { ...a, Volumes: a.Volumes.map((v) => (v.VolumeName === 'atlas_cache' ? { ...v, Links: 0, Size: v.Size * 100 } : v)) };
+    };
+    [...document.querySelectorAll('.toolbar button')].find((b) => /^Measure again/.test(b.textContent.trim())).click();
+  });
+  for (const until = Date.now() + 3000; (await at()) === before && Date.now() < until; ) await page.waitForTimeout(50);
+  assert.notEqual(await at(), before, 'it moved');
+  assert.ok(await lineOf(page, 'atlas_cache').locator('button.who').evaluate((el) => el === document.activeElement), 'focus stays on the line that moved');
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("A filter that takes the focus's line away as it changes puts focus on the next", async () => {
+  // Only the running, and one stops under the keyboard.
+  const { page, errors, close } = await open('/containers?running=1');
+  await page.getByRole('button', { name: 'Stop atlas-graph-api-1', exact: true }).focus();
+  const names = await namesUnder(page, 'atlas');
+  const next = names[names.findIndex((n) => n.startsWith('graph-api')) + 1];
+  await changeSnapshot(page, 'atlas', ['atlas-graph-api-1', 'exited']);
+  await lineOf(page, /^graph-api/).waitFor({ state: 'detached' });
+  await page.waitForTimeout(100);
+  assert.equal(await page.evaluate(() => document.activeElement.closest('button.who')?.querySelector('.name').textContent), next);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test('The first Tab stop skips the masthead, on every page of the main window and not in the popover', async () => {
+  const { page, errors, close } = await open('/containers');
+  await page.locator('.line').first().waitFor();
+  const skip = page.getByRole('link', { name: 'Skip to main content' });
+  // Out of sight until the keyboard comes to it, then a button's size at the top of the window.
+  const seen = () => skip.evaluate((el) => { const r = el.getBoundingClientRect(); return r.width > 20 && r.height > 20 && r.top >= 0 && r.left >= 0 && getComputedStyle(el).opacity !== '0'; });
+  const skips = async (url) => {
+    assert.equal(await seen(), false, 'out of sight');
+    await page.keyboard.press(TAB);
+    assert.equal(await focused(page), 'Skip to main content');
+    assert.equal(await seen(), true, 'in sight with the focus');
+    await page.keyboard.press('Enter');
+    assert.ok(await page.evaluate(() => document.activeElement.matches('main')), 'focus is on the main content');
+    assert.equal(new URL(page.url()).pathname + new URL(page.url()).hash, url, 'the address is as it was');
+    await page.keyboard.press(TAB);
+    assert.ok(await page.evaluate(() => document.activeElement !== document.body && !!document.activeElement.closest('main')), 'Tab goes on in it');
+  };
+  await skips('/containers');
+  // Gone to by a link in the app, a page starts from the top again.
+  await page.getByRole('link', { name: 'Images', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await page.waitForURL('**/images');
+  await page.locator('.line').first().waitFor();
+  await skips('/images');
+  // A click in the page puts the focus where it always did, not on the whole of it.
+  await page.getByRole('heading', { level: 1 }).click();
+  assert.equal(await page.evaluate(() => document.activeElement.tagName), 'BODY');
+  await page.goto(`${base}/menubar?tab=mem`);
+  await page.getByRole('tab', { name: 'Memory' }).waitFor();
+  assert.equal(await skip.count(), 0);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("Walking a list backwards with the keyboard never leaves the focus under its VM's heading, pinned at the top", async () => {
+  for (const path of ['/containers', '/images', '/volumes']) {
+    // Narrow enough for a heading's sentence to take two lines.
+    const { page, errors, close } = await open(path, { width: 960, height: 600 });
+    await page.locator('.line').first().waitFor();
+    if (path !== '/containers') await page.getByRole('button', { name: 'Measure again' }).waitFor();
+    // With a detail open, as its controls pass under the heading too.
+    await page.locator('.line').nth(2).locator('button.who').click();
+    await page.locator('section.detail').waitFor();
+    await still(page);
+    await page.locator('.line button').last().focus();
+    let stops = 0;
+    const under = [];
+    for (;;) {
+      const at = await page.evaluate(() => {
+        const el = document.activeElement;
+        const head = el.closest('.lines section')?.querySelector('.vm-head, .group-head');
+        if (!head) return null;
+        const [e, h] = [el, head].map((x) => x.getBoundingClientRect());
+        // One taller than what's left of the window can't be all in view.
+        const fits = e.height < innerHeight - h.height;
+        return { name: el.getAttribute('aria-label') ?? el.textContent.trim().slice(0, 40), under: !head.contains(el) && fits && e.top < h.bottom && e.bottom > h.top };
+      });
+      if (!at) break;
+      stops++;
+      if (at.under) under.push(at.name);
+      await page.keyboard.press(SHIFT_TAB);
+    }
+    assert.ok(stops > 20, `${path}: walked ${stops} stops`);
+    assert.deepEqual(under, [], path);
+    assert.deepEqual(errors, []);
+    await close();
+  }
 });
 
 test('The full-window log gives focus back to its Full window button as it closes, by Escape or its own button', async () => {

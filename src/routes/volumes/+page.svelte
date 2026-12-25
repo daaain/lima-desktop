@@ -27,7 +27,8 @@
   import { sortBy } from '$lib/order';
   import { Ordering } from '$lib/ordering.svelte';
   import { glide, unfold } from '$lib/motion';
-  import { detailId } from '$lib/opener';
+  import { keepPlace } from '$lib/keepPlace';
+  import { closeOnEscape, detailId } from '$lib/opener';
   import { textTip } from '$lib/textTip';
 
   const scope = $derived(podmanScope(live.snapshot));
@@ -184,7 +185,7 @@
     <span></span>
   </div>
   <div class="narrow-order"><OrderPicker columns={ITEM_COLUMNS} {ordering} /></div>
-  <div class="lines items">
+  <div class="lines items" use:keepPlace>
     {#each groups as g (g.vm)}
       {@const listed = listsLines({ folded: vmFolds.volumes.has(g.vm), searching: query.trim() !== '' || vmFilter != null })}
       <section animate:glide>
@@ -203,7 +204,8 @@
               {@const disk = g.live ? gauges(g.live).disk.size : undefined}
               {@const key = `${row.vm}/${row.v.name}`}
               {@const detail = detailId(`${row.vm}/${lineKeys[i]}`)}
-              <div animate:glide>
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <div data-line animate:glide onkeydown={(e) => open[key] && closeOnEscape(e, detail, () => toggle(key))}>
                 <ItemLine selected={!!open[key]} controls={detail} onselect={() => toggle(key)} title={visible(row.v.name)}
                   second={`created ${age(row.created)}${row.v.driver !== 'local' ? ` · ${row.v.driver} driver` : ''}`}
                   secondTitle={`In the VM at ${row.v.mountpoint}; created ${new Date(row.v.createdAt).toLocaleString('en-GB')}`}
