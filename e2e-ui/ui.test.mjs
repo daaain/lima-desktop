@@ -2203,10 +2203,11 @@ test('A full chart is one Tab stop, stepped through by keyboard as a hover reads
     /^used in the guest: latest [\d.]+ GiB, [\d.]+ GiB on average, 7\.4 GiB at its highest \(12:\d\d:\d\d\)\. RAM on your computer: latest [\d.]+ GiB, [\d.]+ GiB on average, [\d.]+ GiB at its highest \(\d\d:\d\d:\d\d\)\. allocated: 8\.0 GiB\. 2 marked on it, the latest stalled \(12:30:00\)\.$/,
   );
   // Tab goes from one chart to the next, a ring round the one it's on, and arriving says the latest.
-  await memory.focus();
-  await page.keyboard.press('Tab');
-  assert.equal(await sliders.nth(1).evaluate((el) => el === document.activeElement), true, 'the next Tab stop is the next chart');
-  await page.keyboard.press('Shift+Tab');
+  await tabTo(page, memory);
+  await page.keyboard.press(TAB);
+  assert.equal(await charts.first().evaluate((el) => el.contains(document.activeElement)), false, 'nothing else in it is a Tab stop');
+  await tabTo(page, sliders.nth(1));
+  await tabTo(page, memory);
   assert.deepEqual(await memory.evaluate((el) => [el === document.activeElement, getComputedStyle(el).outlineStyle]), [true, 'solid']);
   assert.match(await said(), /^Latest, 14:\d\d:\d\d: used in the guest [\d.]+ GiB, RAM on your computer [\d.]+ GiB$/);
   assert.equal(await time(0), latest);
@@ -2246,6 +2247,26 @@ test('A full chart is one Tab stop, stepped through by keyboard as a hover reads
   // Leaving puts every chart back to its latest, as the pointer leaving does.
   await page.keyboard.press('Tab');
   for (let n = 0; n < 4; n++) assert.equal(await time(n), latest, `chart ${n} is back to its latest`);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("A line's highest, which the summary names a moment for, is said at that moment beside its average", async () => {
+  const { page, errors, close } = await open('/vm/harbor', { height: 1600, init: () => localStorage.setItem('range', '24h') });
+  const cpu = page.getByRole('slider', { name: /^CPU chart/ });
+  await cpu.waitFor();
+  const summary = await cpu.evaluate((el) => document.getElementById(el.getAttribute('aria-describedby')).textContent);
+  const [, highest, when] = summary.match(/^guest: latest .*?, ([\d.]+ cores) at its highest \((\d\d:\d\d)\)/);
+  await cpu.focus();
+  await page.keyboard.press('Home');
+  const found = [];
+  for (let i = 0, said = ''; i < 1000 && !said.startsWith('Latest'); i++) {
+    said = await cpu.getAttribute('aria-valuetext');
+    const [, at, peak] = said.match(/(\d\d:\d\d): guest [\d.]+ cores(?:, up to ([\d.]+ cores), its highest)?/);
+    if (peak) found.push([at, peak]);
+    await page.keyboard.press('ArrowRight');
+  }
+  assert.deepEqual(found, [[when, highest]]);
   assert.deepEqual(errors, []);
   await close();
 });

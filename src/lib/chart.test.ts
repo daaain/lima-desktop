@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { latestMeasured, marksAt, measuredMoments, momentFor, nearestMoment } from './chart';
+import { highestAt, latestMeasured, marksAt, measuredMoments, momentFor, nearestMoment } from './chart';
 
 describe('the latest measurement', () => {
   const xs = [1, 2, 3, 4];
@@ -70,5 +70,14 @@ describe('what is marked at a moment', () => {
   it('leaves out what the chart does not reach', () => {
     expect(marksAt([{ ts: 1_000, label: 'OOM node' }, { ts: 90_000, label: 'OOM node' }], xs, all, 0)).toEqual([]);
     expect(marksAt([{ ts: 1_000, label: 'OOM node' }, { ts: 90_000, label: 'OOM node' }], xs, all, 4)).toEqual([]);
+  });
+});
+
+describe('highestAt', () => {
+  it('is where the highest is, the first of several, gaps aside', () => {
+    expect(highestAt([null, 2, 5, undefined, 5, 1])).toBe(2);
+    expect(highestAt([0, -1])).toBe(0);
+    expect(highestAt([null, null])).toBe(-1);
+    expect(highestAt([])).toBe(-1);
   });
 });

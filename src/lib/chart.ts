@@ -24,6 +24,13 @@ export function measuredMoments(cols: Columns, measured: readonly number[]): num
   return moments;
 }
 
+/** The index of the highest value in a column, the first of several (as almanac's `rangeSaid` has it); -1 with none. */
+export function highestAt(col: ArrayLike<number | null | undefined>): number {
+  let best = -1;
+  for (let i = 0; i < col.length; i++) if (col[i] != null && (best < 0 || col[i]! > col[best]!)) best = i;
+  return best;
+}
+
 /**
  * Where among `moments` (indices into `xs`) the one nearest `x` is; -1 with none. By time, as a
  * chart that follows live is measured at slightly other moments each time it's fetched: a time the

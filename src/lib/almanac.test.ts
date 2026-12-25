@@ -277,6 +277,8 @@ describe('what a chart says without being seen', () => {
     expect(readingSaid({ when: '13:32', lines, marks: [] })).toBe('13:32: used 3.0 GiB, peak (cgroup) no reading');
     expect(readingSaid({ when: '13:32', end: 'latest', lines: lines.slice(0, 1), marks: ['OOM node', 'OOM node', 'stalled'] }))
       .toBe('Latest, 13:32: used 3.0 GiB; OOM node; stalled');
+    expect(readingSaid({ when: '13:32', lines: [{ label: 'used', value: '3.0 GiB', highest: '6.0 GiB' }], marks: [] })).toBe('13:32: used 3.0 GiB, up to 6.0 GiB, its highest');
+    expect(readingSaid({ when: '13:32', lines: [{ label: 'used', value: '6.0 GiB', highest: '6.0 GiB' }], marks: [] })).toBe('13:32: used 6.0 GiB');
     expect(readingSaid({ when: '13:32', end: 'earliest', lines: lines.slice(0, 1), marks: [] })).toBe('Earliest, 13:32: used 3.0 GiB');
   });
 });

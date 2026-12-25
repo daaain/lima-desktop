@@ -483,10 +483,13 @@ export function chartSummary(o: {
 }
 
 /** One moment of a full chart: "13:32: used 3.0 GiB, peak (cgroup) 3.9 GiB; OOM node", its ends
- * said as such ("Latest, 13:32: …"), so it's known there's nothing further that way. */
-export function readingSaid(o: { when: string; end?: 'latest' | 'earliest'; lines: { label: string; value: string | null }[]; marks: string[] }): string {
+ * said as such ("Latest, 13:32: …"), so it's known there's nothing further that way. A line's
+ * `highest` over the range, given where it was, is said beside the moment's average, or it would
+ * seem to be missing from where the summary has it; not every moment's, which would double each. */
+export function readingSaid(o: { when: string; end?: 'latest' | 'earliest'; lines: { label: string; value: string | null; highest?: string }[]; marks: string[] }): string {
   const end = o.end ? `${o.end === 'latest' ? 'Latest' : 'Earliest'}, ` : '';
-  const read = o.lines.map((l) => `${l.label} ${l.value ?? 'no reading'}`).join(', ');
+  const highest = (l: { value: string | null; highest?: string }) => (l.highest && l.highest !== l.value ? `, up to ${l.highest}, its highest` : '');
+  const read = o.lines.map((l) => `${l.label} ${l.value ?? 'no reading'}${highest(l)}`).join(', ');
   return [`${end}${o.when}: ${read}`, ...new Set(o.marks)].join('; ');
 }
 

@@ -12,7 +12,7 @@
   import type { Series } from './api';
   import { theme } from './theme.svelte';
   import { chartName, chartSummary, intervalPhrase, momentSaid, momentWidth, readingSaid } from './almanac';
-  import { latestMeasured, marksAt, measuredMoments, momentFor, nearestMoment } from './chart';
+  import { highestAt, latestMeasured, marksAt, measuredMoments, momentFor, nearestMoment } from './chart';
   import type { Marker } from './oom';
   import type { RangeKey } from './ranges';
 
@@ -127,8 +127,8 @@
 
   // The columns of measurements (not the allocation's line), as `shape` last laid them out.
   let measured: number[] = [];
-  // Each line drawn, and the column of its averages: what's read out at a moment.
-  let read: { label: string; col: number }[] = [];
+  // Each line drawn, and the columns of its averages, which are read out at a moment, and its highest.
+  let read: { label: string; col: number; max: number }[] = [];
 
   /** The newest moment with a measurement on any line: what the legend reads while nothing is hovered. */
   const latest = (u: uPlot) => latestMeasured(u.data, measured);
@@ -166,7 +166,7 @@
       const base = cols.length;
       cols.push(band.max.map(scale), band.min.map(scale), band.avg.map(scale));
       measuredCols.push(base, base + 1, base + 2);
-      readCols.push({ label: line.label, col: base + 2 });
+      readCols.push({ label: line.label, col: base + 2, max: base });
       series.push(
         { label: `${line.label} max`, stroke: 'transparent', points: { show: false }, value: (_u, v) => (v == null ? '–' : format(v)) },
         { label: `${line.label} min`, stroke: 'transparent', points: { show: false }, value: (_u, v) => (v == null ? '–' : format(v)) },
@@ -279,9 +279,10 @@
       text: readingSaid({
         when: momentSaid(x * 1000, momentWidth(xs as number[]) * 1000, over),
         end: at === last ? 'latest' : at === 0 ? 'earliest' : undefined,
-        lines: read.map(({ label, col }) => {
+        lines: read.map(({ label, col, max }) => {
           const v = u.data[col][moments[at]];
-          return { label, value: v == null ? null : say(v) };
+          const peak = highestAt(u.data[max]);
+          return { label, value: v == null ? null : say(v), highest: peak === moments[at] ? say(u.data[max][peak]!) : undefined };
         }),
         marks: marksAt(markers, xs, moments, at),
       }),
