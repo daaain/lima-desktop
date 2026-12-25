@@ -131,7 +131,7 @@ for (const dark of [false, true]) {
     // What the VMs hold of this computer's RAM, and less with compressed memory at its compressed size.
     assert.match(await page.locator('[data-ram]').innerText(), /^The running VMs hold [\d.]+ GiB of this computer's RAM, as Activity Monitor counts it; [\d.]+ GiB with what macOS has compressed/);
     // A stopped VM's disk image counts, and hovering its block says whose it is.
-    await page.locator('.capacity', { hasText: 'Disk' }).locator('.block[title^="foundry, not running"]').hover();
+    await page.locator('.capacity', { hasText: 'Disk' }).locator('.block[data-tip^="foundry, not running"]').hover();
     assert.match(await page.locator('.capacity', { hasText: 'Disk' }).innerText(), /foundry not running · 61\.0 GiB/);
     await page.mouse.move(0, 0);
     await shoot(page, `overview${suffix}`);
@@ -2926,6 +2926,264 @@ test("The popover's tabs are one Tab stop, chosen with the arrow keys, Home and 
   // Tab leaves the row for the panel, not the next tab.
   await page.keyboard.press(TAB);
   assert.notEqual(await page.evaluate(() => document.activeElement?.getAttribute('role')), 'tab');
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+/**
+ * The snapshot from now on with every VM's figures a little different each time, as a real one's are;
+ * `window.__without` names a VM to leave out, and `window.__first` one to put above all the others.
+ */
+function restless(page) {
+  return page.evaluate(() => {
+    let n = 0;
+    window.__fakeAnswer = (cmd, args, answer) => {
+      if (cmd !== 'snapshot') return answer;
+      n++;
+      const moved = (v) => {
+        const l = { ...v.latest };
+        for (const k of ['mem_used', 'cpu_mc', 'host_mem', 'host_cpu_mc']) if (l[k] != null) l[k] *= 1 - (n % 7) / 50;
+        if (v.instance.name === window.__first) Object.assign(l, { mem_total: 60 * 2 ** 30, host_mem: 50 * 2 ** 30 });
+        return { ...v, latest: l };
+      };
+      return { ...answer, vms: answer.vms.filter((v) => v.instance.name !== window.__without).map(moved) };
+    };
+  });
+}
+
+/** What a screen reader is given at the focus: the list's name, and the item the arrows are at in it. */
+const listed = (page) =>
+  page.evaluate(() => {
+    const list = document.activeElement;
+    const id = list?.getAttribute('aria-activedescendant');
+    const item = id ? document.getElementById(id) : null;
+    return {
+      role: list?.getAttribute('role'),
+      name: list?.getAttribute('aria-label'),
+      item: item && list.contains(item) && item.getAttribute('role') === 'option' ? item.getAttribute('aria-label') : null,
+      selected: [...(list?.querySelectorAll('[role=option][aria-selected=true]') ?? [])].map((o) => o.id === id),
+    };
+  });
+
+test("A capacity bar is one Tab stop, the arrow keys reading out its blocks as pointing at them does", async () => {
+  const { page, errors, close } = await open('/');
+  const memory = page.locator('.capacity', { hasText: 'Memory' });
+  const bar = memory.getByRole('listbox');
+  const line = async () => (await memory.locator('p').innerText()).replace(/\s+/g, ' ');
+  await bar.waitFor();
+  const whole = await line();
+  assert.match(whole, /in use · .* allocated · 128\.0 GiB on this computer$/);
+  // Every VM is there for a screen reader, with its figures, as items of a list.
+  const names = await bar.getByRole('option').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label')));
+  assert.equal(names.length, 5);
+  assert.match(names[0], /^atlas: [\d.]+ GiB of [\d.]+ GiB$/);
+  // Pointed at first, for what it says; then the same by keyboard.
+  const pointed = [];
+  for (let i = 0; i < names.length; i++) {
+    await bar.locator('.block').nth(i).hover();
+    pointed.push(await line());
+  }
+  await page.mouse.move(0, 0);
+  assert.equal(await line(), whole);
+
+  await tabTo(page, bar);
+  assert.equal(await line(), pointed[0], 'it starts at the first block');
+  assert.equal(await bar.locator('.block.over').count(), 1);
+  assert.notEqual(await bar.evaluate((el) => getComputedStyle(el).outlineStyle), 'none', 'with a ring round the bar');
+  const at = await listed(page);
+  assert.equal(at.role, 'listbox');
+  assert.match(at.name, /^Memory: [\d.]+ GiB in use, [\d.]+ GiB allocated, 128\.0 GiB on this computer$/);
+  assert.equal(at.item, names[0]);
+  assert.deepEqual(at.selected, [true]);
+  for (let i = 1; i < names.length; i++) {
+    await page.keyboard.press('ArrowRight');
+    assert.equal(await line(), pointed[i]);
+    assert.equal((await listed(page)).item, names[i]);
+  }
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await line(), pointed.at(-1), 'it stops at the end');
+  await page.keyboard.press('Home');
+  assert.equal(await line(), pointed[0]);
+  await page.keyboard.press('End');
+  assert.equal(await line(), pointed.at(-1));
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await line(), pointed.at(-2));
+  // No tooltip over the line that says it already, or over the bar.
+  await page.waitForTimeout(400);
+  assert.equal(await page.locator('[role=tooltip]').count(), 0);
+  // Tab goes on to the next bar, not the next block, and this one is as it was.
+  await page.keyboard.press(TAB);
+  assert.match(await page.evaluate(() => document.activeElement.getAttribute('aria-label')), /^CPU: /);
+  assert.equal(await line(), whole);
+  assert.equal(await bar.locator('.block.over').count(), 0);
+  // A click only points, as before: no block stays picked once the pointer has left.
+  await bar.locator('.block').nth(1).click();
+  await page.mouse.move(0, 0);
+  assert.equal(await line(), whole);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("A capacity bar keeps the keyboard's place by the VM as the figures change, silently, and goes on from where one that is gone was", async () => {
+  const { page, errors, close } = await open('/');
+  const memory = page.locator('.capacity', { hasText: 'Memory' });
+  const bar = memory.getByRole('listbox');
+  const shown = () => memory.locator('p strong').innerText();
+  const order = () => bar.locator('.block').evaluateAll((els) => els.map((e) => e.getAttribute('aria-label').split(':')[0]));
+  await bar.waitFor();
+  const [first, second, third] = await order();
+  await restless(page);
+  await tabTo(page, bar);
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await shown(), second);
+  // The line follows the figures; what a screen reader is given at the focus doesn't change with them.
+  const said = await listed(page);
+  const lines = new Set();
+  for (let i = 0; i < 12; i++) {
+    lines.add(await memory.locator('p').innerText());
+    assert.deepEqual(await listed(page), said);
+    await page.waitForTimeout(250);
+  }
+  assert.ok(lines.size > 1, 'the figures in the line go on changing');
+  // Another VM goes before it: still this one, and the arrows go by the order there is now.
+  await page.evaluate((n) => (window.__first = n), third);
+  await page.waitForFunction((n) => document.querySelector('.capacity .block').getAttribute('aria-label').startsWith(`${n}:`), third);
+  assert.equal(await shown(), second);
+  assert.deepEqual(await listed(page), said);
+  await page.evaluate(() => (window.__first = null));
+  await page.waitForFunction((n) => document.querySelector('.capacity .block').getAttribute('aria-label').startsWith(`${n}:`), first);
+  // It goes: the line is the whole computer's again, the focus still on the bar, and the next arrow carries on from there.
+  await page.evaluate((n) => (window.__without = n), second);
+  await page.waitForFunction((n) => !document.querySelector('.capacity p').innerText.includes(n), second);
+  assert.match(await memory.locator('p').innerText(), /allocated/);
+  assert.equal((await listed(page)).role, 'listbox');
+  assert.equal((await listed(page)).item, null);
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await shown(), third);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+for (const dark of [false, true]) {
+  test(`The popover's chart is one Tab stop, the arrow keys bringing each row and its band forward${dark ? ', dark' : ''}`, async () => {
+    const { page, errors, close } = await open('/menubar?tab=mem', { dark, width: 396, height: 900 });
+    const chart = page.getByRole('listbox');
+    await page.locator('svg path.band.wired').waitFor();
+    await page.locator('.row[data-app]').first().waitFor();
+    const size = () => page.evaluate(() => [document.documentElement.scrollWidth, document.querySelector('.popover').getBoundingClientRect().height]);
+    const before = await size();
+    /** The band that's forward, and the row lit above its own breakdown. */
+    const lit = () =>
+      page.evaluate(() => ({
+        bands: [...document.querySelectorAll('svg .band.hl')].map((b) => b.dataset.lit),
+        rows: [...document.querySelectorAll('.legend .row.hl:not(.sub)')].map((r) => r.dataset.vm ? `vm:${r.dataset.vm}` : r.dataset.part),
+      }));
+    assert.deepEqual(await lit(), { bands: [], rows: [] });
+
+    // After the ranges, before the footer's buttons: one stop for all of it.
+    await tabTo(page, chart);
+    const seen = [];
+    for (let i = 0; i < 7; i++) {
+      const { bands, rows } = await lit();
+      assert.deepEqual(bands, rows, 'the row and its band');
+      seen.push([...rows, (await listed(page)).item].join(' | '));
+      if (i === 1) await shoot(page, `menubar-keyboard${dark ? '-dark' : ''}`);
+      await page.keyboard.press('ArrowDown');
+    }
+    // Down the legend, the largest first: up the stack from the bottom.
+    assert.deepEqual(seen.map((s) => s.replace(/[\d.]+ GiB/, 'N')), [
+      'vm:atlas | atlas: N', 'vm:harbor | harbor: N', 'vm:lantern | lantern: N', 'vm:quill | quill: N', 'vm:ember | ember: N',
+      'wired | wired (kernel, GPU and drivers): N', 'rest | everything else: N',
+    ]);
+    assert.deepEqual((await lit()).rows, ['rest'], 'it stops at the end');
+    await page.keyboard.press('ArrowUp');
+    assert.deepEqual((await lit()).rows, ['wired']);
+    await page.keyboard.press('Home');
+    assert.deepEqual((await lit()).rows, ['vm:atlas']);
+    await page.keyboard.press('End');
+    assert.deepEqual((await lit()).rows, ['rest']);
+    assert.match((await listed(page)).name, /^Each VM's memory stacked over the last hour, wired memory/);
+    // No tooltip over the legend it's about, and the ring neither moves anything nor is cut off.
+    await page.waitForTimeout(400);
+    assert.equal(await page.locator('[role=tooltip]').count(), 0);
+    assert.deepEqual(await size(), before);
+    const ring = await chart.evaluate((el) => {
+      const [b, s] = [el.getBoundingClientRect(), getComputedStyle(el)];
+      const out = parseFloat(s.outlineWidth) + parseFloat(s.outlineOffset);
+      return { style: s.outlineStyle, left: b.left - out, right: innerWidth - b.right - out };
+    });
+    assert.notEqual(ring.style, 'none');
+    assert.ok(ring.left >= 0 && ring.right >= 0, JSON.stringify(ring));
+
+    await page.keyboard.press(TAB);
+    assert.equal(await focused(page), 'Open Lima Desktop');
+    assert.deepEqual(await lit(), { bands: [], rows: [] });
+    assert.equal(await page.locator('svg.lit').count(), 0);
+    assert.deepEqual(errors, []);
+    await close();
+  });
+}
+
+test("The popover's chart keeps the keyboard's place by the VM as the figures and the order change, silently, and the pointer still points", async () => {
+  const { page, errors, close } = await open('/menubar?tab=mem', { width: 396, height: 900 });
+  const chart = page.getByRole('listbox');
+  await page.locator('svg path.band.wired').waitFor();
+  const lit = () => page.locator('.legend .row.hl:not(.sub) .name').allInnerTexts();
+  const rows = () => page.locator('.legend .row[data-vm] .name').allInnerTexts();
+  await restless(page);
+  await tabTo(page, chart);
+  await page.keyboard.press('ArrowDown');
+  assert.deepEqual(await lit(), ['harbor']);
+  const said = await listed(page);
+  const figures = new Set();
+  for (let i = 0; i < 12; i++) {
+    figures.add(await page.locator('.row[data-vm="harbor"] .fig').innerText());
+    assert.deepEqual(await listed(page), said);
+    await page.waitForTimeout(250);
+  }
+  assert.ok(figures.size > 1, 'the figures in the legend go on changing');
+  // Another VM comes to use more: still harbor, one row further down.
+  await page.evaluate(() => (window.__first = 'quill'));
+  await page.waitForFunction(() => document.querySelector('.legend .row[data-vm]').dataset.vm === 'quill');
+  assert.deepEqual(await lit(), ['harbor']);
+  assert.deepEqual(await listed(page), said);
+  const now = await rows();
+  await page.keyboard.press('ArrowUp');
+  assert.deepEqual(await lit(), [now[now.indexOf('harbor') - 1]]);
+  // Pointing at a row brings that one forward instead; once the pointer has left, the keyboard's again, as its focus is still there.
+  const kept = await lit();
+  await page.locator('.row[data-part="rest"]').hover();
+  assert.deepEqual(await lit(), ['everything else']);
+  await page.mouse.move(1, 1);
+  assert.deepEqual(await lit(), kept);
+  // And a key takes over from a pointer left resting on a row.
+  await page.locator('.row[data-part="rest"]').hover();
+  await page.keyboard.press('Home');
+  assert.deepEqual(await lit(), [now[0]]);
+  // Shown again on another tab, a VM on both is said with that tab's figure once its history is in, and held as before.
+  assert.match((await listed(page)).item, /^[a-z]+: [\d.]+ GiB$/);
+  await page.evaluate(() => window.__fakeEmit('popover-shown', { tab: 'cpu', theme: 'light' }));
+  await page.waitForFunction(() => document.querySelector('.legend .fig').innerText.includes('cores') && document.querySelector('svg .band.rest'));
+  const cpu = await listed(page);
+  assert.match(cpu.item, new RegExp(`^${now[0]}: [\\d.]+ cores$`));
+  assert.match(cpu.name, /^Each VM's CPU/);
+  await page.waitForTimeout(2500);
+  assert.deepEqual(await listed(page), cpu);
+  await page.evaluate(() => window.__fakeEmit('popover-shown', { tab: 'mem', theme: 'light' }));
+  await page.locator('svg path.band.wired').waitFor();
+  assert.match((await listed(page)).item, new RegExp(`^${now[0]}: [\\d.]+ GiB$`));
+  assert.match((await listed(page)).name, /wired memory/);
+  // Shown again on a tab without wired memory, nothing is left picked that isn't there.
+  await page.keyboard.press('End');
+  await page.keyboard.press('ArrowUp');
+  assert.deepEqual(await lit(), ['wired']);
+  await page.evaluate(() => window.__fakeEmit('popover-shown', { tab: 'cpu', theme: 'light' }));
+  await page.waitForFunction(() => document.querySelector('.legend .fig').innerText.includes('cores') && document.querySelector('svg .band.rest'));
+  assert.deepEqual(await lit(), []);
+  assert.equal(await page.locator('svg.lit').count(), 0);
+  assert.ok(await chart.evaluate((el) => el === document.activeElement), 'the focus stays');
+  await page.keyboard.press('Home');
+  assert.match((await listed(page)).item, /^[a-z]+: [\d.]+ cores$/);
   assert.deepEqual(errors, []);
   await close();
 });
