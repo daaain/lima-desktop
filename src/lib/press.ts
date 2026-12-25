@@ -7,36 +7,35 @@
 export const LONGEST_MS = 1000;
 
 export class Press {
-  /** When the main button went down, ms, while it's down. */
-  #since: number | null = null;
+  #down = false;
   #waiting: (() => void)[] = [];
+  #ending: ReturnType<typeof setTimeout> | undefined;
 
   constructor(page: EventTarget | undefined) {
     // Capturing, so nothing on the page can keep these from being heard.
     page?.addEventListener('pointerdown', (e) => {
       // No click comes of the other buttons. With Control held a Mac makes none either, but Linux does,
       // and the wait is short.
-      if ((e as PointerEvent).button === 0) this.#since = Date.now();
+      if ((e as PointerEvent).button !== 0) return;
+      this.#down = true;
+      this.#endIn(LONGEST_MS);
     }, true);
-    for (const end of ['pointerup', 'pointercancel']) page?.addEventListener(end, () => this.#end(), true);
+    // The click is sent after the button comes up, in the same turn: let it be handled first.
+    for (const end of ['pointerup', 'pointercancel']) page?.addEventListener(end, () => this.#endIn(0), true);
   }
 
-  #end() {
-    this.#since = null;
-    const waiting = this.#waiting;
-    this.#waiting = [];
-    // The click is sent after the button comes up, in the same turn: let it be handled first.
-    setTimeout(() => waiting.forEach((go) => go()));
+  /** In place of any end already due, so that of an earlier press can't end this one. */
+  #endIn(ms: number) {
+    clearTimeout(this.#ending);
+    this.#ending = setTimeout(() => {
+      this.#down = false;
+      for (const go of this.#waiting.splice(0)) go();
+    }, ms);
   }
 
   /** Resolves at once with no button down; else once it's up and its click handled, or can't be a click. */
   over(): Promise<void> {
-    const left = this.#since == null ? 0 : this.#since + LONGEST_MS - Date.now();
-    if (left <= 0) return Promise.resolve();
-    return new Promise((go) => {
-      this.#waiting.push(go);
-      setTimeout(go, left);
-    });
+    return this.#down ? new Promise((go) => this.#waiting.push(go)) : Promise.resolve();
   }
 }
 

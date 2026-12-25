@@ -58,6 +58,37 @@ describe('Press', () => {
     expect(done).toHaveBeenCalled();
   });
 
+  it("keeps what waits through a second press, when the first one's end was never heard", async () => {
+    page.dispatchEvent(down());
+    wait();
+    await vi.advanceTimersByTimeAsync(500);
+    page.dispatchEvent(down());
+    await vi.advanceTimersByTimeAsync(LONGEST_MS - 1);
+    expect(done).not.toHaveBeenCalled();
+    page.dispatchEvent(new Event('pointerup'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(done).toHaveBeenCalled();
+  });
+
+  it("isn't ended by the end of the press before, when the two are heard together (a busy page)", async () => {
+    page.dispatchEvent(down());
+    wait();
+    page.dispatchEvent(new Event('pointerup'));
+    page.dispatchEvent(down());
+    await vi.advanceTimersByTimeAsync(LONGEST_MS - 1);
+    expect(done).not.toHaveBeenCalled();
+  });
+
+  it('lets go in the order they came, one that came as the button went up being last', async () => {
+    const order: string[] = [];
+    page.dispatchEvent(down());
+    press.over().then(() => order.push('during'));
+    page.dispatchEvent(new Event('pointerup'));
+    press.over().then(() => order.push('after'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(order).toEqual(['during', 'after']);
+  });
+
   it("doesn't wait for another button's press, which makes no click", async () => {
     page.dispatchEvent(down({ button: 2 }));
     wait();
