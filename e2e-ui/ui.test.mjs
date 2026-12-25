@@ -2841,6 +2841,19 @@ test("The popover's chart keeps the keyboard's place by the VM as the figures an
   await page.locator('.row[data-part="rest"]').hover();
   await page.keyboard.press('Home');
   assert.deepEqual(await lit(), [now[0]]);
+  // Shown again on another tab, a VM on both is said with that tab's figure once its history is in, and held as before.
+  assert.match((await listed(page)).item, /^[a-z]+: [\d.]+ GiB$/);
+  await page.evaluate(() => window.__fakeEmit('popover-shown', { tab: 'cpu', theme: 'light' }));
+  await page.waitForFunction(() => document.querySelector('.legend .fig').innerText.includes('cores') && document.querySelector('svg .band.rest'));
+  const cpu = await listed(page);
+  assert.match(cpu.item, new RegExp(`^${now[0]}: [\\d.]+ cores$`));
+  assert.match(cpu.name, /^Each VM's CPU/);
+  await page.waitForTimeout(2500);
+  assert.deepEqual(await listed(page), cpu);
+  await page.evaluate(() => window.__fakeEmit('popover-shown', { tab: 'mem', theme: 'light' }));
+  await page.locator('svg path.band.wired').waitFor();
+  assert.match((await listed(page)).item, new RegExp(`^${now[0]}: [\\d.]+ GiB$`));
+  assert.match((await listed(page)).name, /wired memory/);
   // Shown again on a tab without wired memory, nothing is left picked that isn't there.
   await page.keyboard.press('End');
   await page.keyboard.press('ArrowUp');

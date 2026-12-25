@@ -6,7 +6,7 @@
   // once, at ?tab=mem|cpu|disk, and from then on hides it and shows it again under the item clicked,
   // saying which tab with an event, so the page isn't loaded again. While the window is hidden it
   // fetches nothing; shown again, it fetches at once.
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { listen } from '@tauri-apps/api/event';
   import { page } from '$app/state';
   import { distinctKeys } from '$lib/keys';
@@ -45,7 +45,6 @@
     readWarn();
     const stop = listen<{ tab: string; theme: Theme }>('popover-shown', (e) => {
       tab = parseTab(e.payload.tab);
-      arrows.again();
       theme.apply(e.payload.theme);
       readWarn();
       update.refresh();
@@ -166,6 +165,13 @@
   const bands = $derived(chart ? bandOptions(tab, stacked, now, chart.wired != null) : []);
   const arrows = new ArrowStop(() => chartLabel(tab, range, chart?.wired != null), () => bands, { down: true });
   const lit = $derived(pointed ?? arrows.at);
+  // Shown again on another tab with the focus still on the chart: what it's at is said as that tab
+  // has it, once its history is in, and not left as nothing till the next key.
+  const drawnFor = $derived(chart ? `${tab} ${range}` : null);
+  $effect(() => {
+    void drawnFor;
+    untrack(() => arrows.again());
+  });
   const bandId = (key: string) => `band-${key}`;
   const point = (e: PointerEvent) => (pointed = (e.target as Element).closest('[data-lit]')?.getAttribute('data-lit') ?? null);
 
