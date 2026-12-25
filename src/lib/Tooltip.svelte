@@ -1,17 +1,14 @@
 <script lang="ts">
   // The tooltip, drawn once for the whole app. The browser's own `title` tooltip takes a second or
-  // more to appear; this one shows after a short rest (tips.ts). Any element's `title` becomes its
-  // text: on first pointing at it the attribute moves to `data-tip`, so the browser's never shows,
-  // and to `aria-description`, so a screen reader still has it, as it had the `title` (an element's
-  // description where something else names it), unless it only says the label again. A `title` set
-  // again later (the text changed) is taken over the same way next time. One whose text comes and
-  // goes (why a button can't be used) is given with `use:textTip` (textTip.ts), not a `title`: one
-  // taken over here isn't taken back as the `title` goes.
+  // more to appear; this one shows after a short rest (tips.ts). Any element's `title` is its
+  // text, taken over so the browser's never shows (titles.ts). A reason a button can't be used is
+  // given with `use:textTip` (textTip.ts) instead, for a screen reader to have from the start.
   // An element given a card (richTip.svelte.ts) shows it in place of its text.
   // It shows for the keyboard too: under what Tab or an arrow key moved the focus to, until Escape
   // or the focus moves on. Not for focus a click or the app itself put somewhere: nobody asked.
   import { OWN_TIP, tooltip } from './tipState.svelte';
   import { placeTip } from './tips';
+  import { textOf } from './titles';
   import { richOf } from './richTip.svelte';
   import Bar from './Bar.svelte';
   import TipRows from './TipRows.svelte';
@@ -19,25 +16,6 @@
   function source(el: Element | null): HTMLElement | SVGElement | null {
     const found = el?.closest(`[${OWN_TIP}], [title], [data-tip]`) as HTMLElement | SVGElement | null;
     return found?.hasAttribute(OWN_TIP) ? null : found;
-  }
-
-  /** What names an element: the text of the elements its `aria-labelledby` lists, as a screen reader
-   * says it (each run of spaces and line breaks one space), else its `aria-label`. */
-  function labelOf(el: Element): string | null {
-    const ids = el.getAttribute('aria-labelledby');
-    if (ids == null) return el.getAttribute('aria-label');
-    const text = ids.split(/\s+/).map((id) => document.getElementById(id)?.textContent ?? '').join(' ');
-    return text.replace(/\s+/g, ' ').trim();
-  }
-
-  function textOf(el: HTMLElement | SVGElement): string {
-    const title = el.getAttribute('title');
-    if (title != null) {
-      el.removeAttribute('title');
-      el.dataset.tip = title;
-      if (title !== labelOf(el)) el.setAttribute('aria-description', title);
-    }
-    return el.dataset.tip ?? '';
   }
 
   function move(e: PointerEvent) {
