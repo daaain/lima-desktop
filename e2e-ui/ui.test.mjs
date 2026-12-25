@@ -2202,7 +2202,7 @@ test('A full chart is one Tab stop, stepped through by keyboard as a hover reads
     summary,
     /^used in the guest: latest [\d.]+ GiB, [\d.]+ GiB on average, 7\.4 GiB at its highest \(12:\d\d:\d\d\)\. RAM on your computer: latest [\d.]+ GiB, [\d.]+ GiB on average, [\d.]+ GiB at its highest \(\d\d:\d\d:\d\d\)\. allocated: 8\.0 GiB\. 2 marked on it, the latest stalled \(12:30:00\)\.$/,
   );
-  // Tab goes from one chart to the next, a ring round the one it's on, and arriving says the latest.
+  // One Tab stop each (some have a button between them), a ring round the one it's on, and arriving says the latest.
   await tabTo(page, memory);
   await page.keyboard.press(TAB);
   assert.equal(await charts.first().evaluate((el) => el.contains(document.activeElement)), false, 'nothing else in it is a Tab stop');
@@ -2312,6 +2312,64 @@ test('A moment stepped to on a chart stays put as new data comes in, and nothing
   assert.deepEqual(await page.evaluate(() => window.__changes), []);
   await page.keyboard.press('ArrowRight');
   assert.ok(Math.abs(seconds(await memory.getAttribute('aria-valuetext')) - stepped) <= 4);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("A chart's moment gone from the range moves on to the earliest left, on every chart alike", async () => {
+  const { page, errors, close } = await open('/vm/harbor', { height: 1600, init: () => localStorage.setItem('range', '15m') });
+  const memory = page.getByRole('slider').first();
+  await memory.waitFor();
+  const time = (n) => page.locator('.chart').nth(n).locator('.u-legend .u-series').first().locator('.u-value').textContent();
+  const latest = await time(0);
+  await memory.focus();
+  await page.keyboard.press('Home');
+  const earliest = await time(0);
+  for (const minutes of [2, 4]) {
+    await page.evaluate(() => ((window.__drawn = 0), (window.__fakeSeries = (_args, answer) => (window.__drawn++, answer))));
+    await page.clock.setFixedTime(new Date(NOW.getTime() + minutes * 60_000));
+    await page.waitForFunction(() => window.__drawn > 2, null, { timeout: 10_000 });
+    const now = await time(0);
+    assert.ok(now > earliest && now < latest, `${now} is on from ${earliest}`);
+    for (let n = 1; n < 4; n++) assert.equal(await time(n), now, `chart ${n} reads the same moment`);
+  }
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("A range chosen just before the focus comes to a chart is said once it's in, and nothing of the last one if it fails", async () => {
+  const { page, errors, close } = await open('/vm/harbor', { height: 1600, init: () => localStorage.setItem('range', '24h') });
+  const memory = page.getByRole('slider').first();
+  await memory.waitFor();
+  const read = () => memory.evaluate((el) => ({
+    name: el.getAttribute('aria-label'), said: el.getAttribute('aria-valuetext'),
+    summary: document.getElementById(el.getAttribute('aria-describedby') ?? '')?.textContent ?? '',
+  }));
+  const day = (await read()).summary;
+  assert.match(day, /2 marked on it/);
+  const choose = async (range, answer) => {
+    await page.evaluate((answer) => {
+      window.__fakeSeries = (_args, real) => new Promise((yes, no) => (window.__land = () => (answer ? yes(real) : no(new Error('no'))), (window.__lands ??= []).push(window.__land)));
+    }, answer);
+    await page.getByRole('group', { name: 'Time range' }).getByRole('button', { name: range, exact: true }).click();
+    await page.waitForFunction(() => window.__lands?.length);
+    await memory.focus();
+    await page.keyboard.press('Home');
+    await page.evaluate(() => (window.__lands.forEach((land) => land()), (window.__lands = null)));
+  };
+  await choose('1 h', true);
+  await page.waitForFunction(() => /the last hour$/.test(document.activeElement.getAttribute('aria-label')));
+  const hour = await read();
+  assert.notEqual(hour.summary, day);
+  assert.doesNotMatch(hour.summary, /marked on it/);
+  assert.match(hour.said, /^Earliest, 13:3\d:\d\d: used in the guest /);
+  // One that fails: the focus is kept, with nothing to read or to step through.
+  await choose('6 h', false);
+  await page.waitForFunction(() => /the last 6 h$/.test(document.activeElement.getAttribute('aria-label')));
+  assert.deepEqual(await read(), { name: 'Memory chart, harbor, the last 6 h', said: 'No readings', summary: '' });
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Home');
+  assert.equal((await read()).said, 'No readings');
   assert.deepEqual(errors, []);
   await close();
 });

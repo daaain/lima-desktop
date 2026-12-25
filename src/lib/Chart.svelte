@@ -2,13 +2,14 @@
   // The moment the keyboard has stepped to (seconds, as uPlot has them), on the chart (`by`) the
   // focus is on. Every chart on the page reads it, as they share one cursor: each puts its own back
   // there when it's drawn again, by time, so new data coming in doesn't move it under who's reading.
-  let stepped: { x: number; by: object } | null = null;
+  // `at` is where that chart shows it: `x`, or the nearest measured once `x` has left the range.
+  let stepped: { x: number; at: number; by: object } | null = null;
 </script>
 
 <script lang="ts">
   import uPlot from 'uplot';
   import 'uplot/dist/uPlot.min.css';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import type { Series } from './api';
   import { theme } from './theme.svelte';
   import { chartName, chartSummary, intervalPhrase, momentSaid, momentWidth, readingSaid } from './almanac';
@@ -139,7 +140,7 @@
   const latestPlugin: uPlot.Plugin = {
     hooks: {
       // Drawn again (new data, another size), its scales are the new ones: the moment stepped to is elsewhere on them.
-      draw: [(u) => { if (stepped) u.setCursor(cursorAt(u, stepped.x)); }],
+      draw: [putBack],
       ready: [rest],
       setCursor: [rest],
     },
@@ -228,14 +229,8 @@
   // The plot is one Tab stop, stepped through as a slider is: a screen reader says a slider's new
   // value at each key, and passes it the arrow keys, which a live region wouldn't have it do.
 
-  /** The cursor on the moment nearest `x`: this chart's own measured one where the keyboard is on
-   * it; on the others, as a hover puts it. Its level line is on the first line's value. */
+  /** The cursor at `x`, its level line on the first line's value. */
   function cursorAt(u: uPlot, x: number) {
-    if (stepped?.by === me) {
-      const moments = measuredMoments(u.data, measured);
-      const i = moments[nearestMoment(u.data[0], moments, x)];
-      if (i != null) x = u.data[0][i];
-    }
     const v = read.length ? u.data[read[0].col]?.[u.valToIdx(x)] : null;
     return { left: u.valToPos(x, 'x'), top: v == null ? 0 : Math.max(0, u.valToPos(v, 'y')) };
   }
@@ -244,6 +239,18 @@
    * (publish to those it's synced with), which its types leave out. */
   const point = (u: uPlot, to: { left: number; top: number }) =>
     (u.setCursor as (to: { left: number; top: number }, fire: boolean, publish: boolean) => void)(to, true, true);
+
+  /** The cursor back on the moment stepped to. The chart the keyboard is on says where that is now,
+   * and tells the others when it has moved, as some may have been drawn before it. */
+  function putBack(u: uPlot) {
+    if (!stepped) return;
+    if (stepped.by !== me) return u.setCursor(cursorAt(u, stepped.at));
+    const moments = measuredMoments(u.data, measured);
+    const at = u.data[0][moments[nearestMoment(u.data[0], moments, stepped.x)]] ?? stepped.at;
+    if (at === stepped.at) return u.setCursor(cursorAt(u, at));
+    stepped.at = at;
+    point(u, cursorAt(u, at));
+  }
 
   // The pointer moving takes over from the keyboard, on whichever chart it is. One that's still only
   // has the page move under it (WebKit sends moves for that too), so the keyboard keeps its place.
@@ -255,15 +262,21 @@
   };
   const pointerLeft: uPlot.Cursor.MouseListenerFactory = (_u, target, handle) => (e) => (e.target !== target || stepped ? null : handle(e));
 
-  // What a screen reader is told: only a key or the focus arriving changes it, never a poll, or it
-  // would talk every second. Where the focus isn't, it holds no figure that would go stale.
+  // What a screen reader is told: only a key, the focus arriving or another range's data changes it,
+  // never a poll, or it would talk every second. Where the focus isn't, it holds no figure that would
+  // go stale.
   const RESTING = { text: 'At the latest reading', now: 100, x: null as number | null };
+  const NOTHING = { ...RESTING, text: 'No readings' };
   let said = $state.raw(RESTING);
   let focused = $state(false);
   const readable = $derived(!!data && lines.some((l) => data.metrics[l.key]?.avg.some((v) => v != null)));
 
-  let summed = '';
-  const summary = $derived(focused ? summed : (summed = chartSummary({ series: data, over, lines, say, ceiling, markers })));
+  // What's drawn, but for its newest readings: with the focus on it, the summary is kept while this is the same.
+  const drawnOf = $derived(readable ? chartName({ label, whose, over }) : null);
+  let summed = { of: null as string | null, text: '' };
+  const summary = $derived(
+    (focused && summed.of === drawnOf ? summed : (summed = { of: drawnOf, text: chartSummary({ series: data, over, lines, say, ceiling, markers }) })).text,
+  );
 
   // Not while there's nothing to step through; but the focus isn't dropped as a fetch fails under it.
   const slider = $derived(!readable && !focused ? {} : {
@@ -294,13 +307,19 @@
   function arrive() {
     focused = true;
     // The window came back to the front: the focus never left, nor the moment it's on.
-    if (!plot || stepped?.by === me) return;
-    const moments = measuredMoments(plot.data, measured);
-    if (moments.length) tell(plot, moments, moments.length - 1);
+    if (stepped?.by !== me) tellAgain();
+  }
+
+  /** Says the moment it's at: the one stepped to, else the latest. */
+  function tellAgain() {
+    const moments = plot && readable ? measuredMoments(plot.data, measured) : [];
+    if (!plot || !moments.length) return void (said = NOTHING);
+    tell(plot, moments, stepped?.by === me ? nearestMoment(plot.data[0], moments, stepped.x) : moments.length - 1);
   }
 
   function step(e: KeyboardEvent) {
-    if (!plot || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    // With no readings the last plot may still be there, but it isn't of what the chart is named for.
+    if (!plot || !readable || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
     const xs = plot.data[0];
     const moments = measuredMoments(plot.data, measured);
     // From where it is, else the moment pointed at, else the one just said, though newer ones have come in since.
@@ -308,8 +327,9 @@
     const to = momentFor(e.key, from == null ? moments.length - 1 : nearestMoment(xs, moments, from), moments.length);
     if (to == null) return;
     e.preventDefault();
-    stepped = { x: xs[moments[to]], by: me };
-    point(plot, cursorAt(plot, stepped.x));
+    const x = xs[moments[to]];
+    stepped = { x, at: x, by: me };
+    point(plot, cursorAt(plot, x));
     tell(plot, moments, to);
   }
 
@@ -342,6 +362,12 @@
     void scheme;
     void theme.choice;
     if (data && host) update(data);
+  });
+
+  // After the plot has it (above): another range, or none, landing under the focus.
+  $effect(() => {
+    void drawnOf;
+    untrack(() => { if (focused) tellAgain(); });
   });
 
   $effect(() => {

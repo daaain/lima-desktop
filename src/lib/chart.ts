@@ -60,8 +60,8 @@ export function momentFor(key: string, at: number, count: number): number | null
 
 /**
  * The labels of what's marked at the moment at `at` of `moments`: a kill at the one nearest it, a
- * stall at the last reading before it too, as nothing is measured during one. Only what's on the
- * plot, as it's drawn. `xs` in seconds, as uPlot has them.
+ * stall at the last reading before it too, as nothing is measured during one (the first after it,
+ * with none before). Only what's on the plot, as it's drawn. `xs` in seconds, as uPlot has them.
  */
 export function marksAt(markers: readonly Marker[], xs: ArrayLike<number>, moments: readonly number[], at: number): string[] {
   const x = xs[moments[at]];
@@ -70,7 +70,8 @@ export function marksAt(markers: readonly Marker[], xs: ArrayLike<number>, momen
     .filter((m) => {
       const [start, end] = [m.ts / 1000, (m.until ?? m.ts) / 1000];
       if (start > to || end < from) return false;
-      return (x >= start && x <= end) || (start >= from && nearestMoment(xs, moments, start) === at);
+      const said = m.until == null ? nearestMoment(xs, moments, start) : Math.max(0, moments.findLastIndex((i) => xs[i] <= start));
+      return (x >= start && x <= end) || (start >= from && said === at);
     })
     .map((m) => m.label);
 }

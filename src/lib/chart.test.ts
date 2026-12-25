@@ -67,6 +67,13 @@ describe('what is marked at a moment', () => {
     expect(all.map((i) => marksAt([stall], xs, all, i).length)).toEqual([1, 1, 1, 0, 0]);
     expect([0, 1].map((i) => marksAt([stall], xs, [0, 3], i).length)).toEqual([1, 0]);
   });
+  it('is a stall at the reading before it, however near the next one is', () => {
+    const stall = { ts: 143_000, until: 143_500, label: 'stalled' };
+    expect([0, 1, 2].map((i) => marksAt([stall], [0, 144, 288], [0, 1, 2], i).length)).toEqual([1, 0, 0]);
+    expect([0, 1].map((i) => marksAt([{ ...stall, until: 200_000 }], [0, 144, 288], [0, 1, 2], i).length)).toEqual([1, 1]);
+    // Nothing measured before it: at the first reading after.
+    expect(marksAt([stall], [0, 144, 288], [1, 2], 0).length).toBe(1);
+  });
   it('leaves out what the chart does not reach', () => {
     expect(marksAt([{ ts: 1_000, label: 'OOM node' }, { ts: 90_000, label: 'OOM node' }], xs, all, 0)).toEqual([]);
     expect(marksAt([{ ts: 1_000, label: 'OOM node' }, { ts: 90_000, label: 'OOM node' }], xs, all, 4)).toEqual([]);
