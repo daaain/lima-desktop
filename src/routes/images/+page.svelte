@@ -27,7 +27,7 @@
   import { sortBy } from '$lib/order';
   import { Ordering } from '$lib/ordering.svelte';
   import { glide, unfold } from '$lib/motion';
-  import { detailId } from '$lib/opener';
+  import { closeOnEscape, detailId } from '$lib/opener';
   import { textTip } from '$lib/textTip';
 
   const scope = $derived(podmanScope(live.snapshot));
@@ -222,7 +222,8 @@
               {@const [from, short] = splitReference(row.name)}
               {@const key = `${row.vm}/${row.reference}`}
               {@const detail = detailId(`${row.vm}/${lineKeys[i]}`)}
-              <div animate:glide>
+              <!-- svelte-ignore a11y_no_static_element_interactions -->
+              <div animate:glide onkeydown={(e) => open[key] && closeOnEscape(e, detail, () => toggle(key))}>
                 <ItemLine selected={!!open[key]} controls={detail} onselect={() => toggle(key)} title={row.tagged ? visible(row.name) : `untagged image ${row.id}`}
                   second={`${shortId(row.id)} · ${row.created ? `built ${age(row.created)}` : 'no build date'}`}
                   secondTitle={row.created ? `Built ${new Date(row.created * 1000).toLocaleString('en-GB')}` : "The image doesn't record when it was built"}

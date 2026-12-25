@@ -12,7 +12,7 @@
   import Bar from './Bar.svelte';
   import Files from './Files.svelte';
   import { unfold } from './motion';
-  import { closeToOpener } from './opener';
+  import { closeOnEscape, closeToOpener } from './opener';
 
   let { detail, vm, id, title, onclose }: {
     /** Its element's id, which its line's `aria-controls` names (opener.ts). */
@@ -20,6 +20,7 @@
     vm: string; id: string; title: string; onclose: () => void;
   } = $props();
 
+  const uid = $props.id();
   let layers = $state<Layer[] | null>(null);
   let error = $state<string | null>(null);
   let configToo = $state(false);
@@ -56,7 +57,7 @@
     {/if}
     <span class="spacer"></span>
     {#if configSteps > 0}
-      <button class:active={configToo} onclick={() => (configToo = !configToo)}
+      <button class:active={configToo} aria-expanded={configToo} aria-controls={shown.length ? `${uid}-steps` : undefined} onclick={() => (configToo = !configToo)}
         title="Steps that changed only the image's config (ENV, CMD, LABEL, …): they add nothing to the disk">
         {configToo ? 'Hide' : 'Show'} {configSteps} config {configSteps === 1 ? 'step' : 'steps'}
       </button>
@@ -70,12 +71,15 @@
   {:else if shown.length === 0}
     <p class="muted">No history recorded for this image.</p>
   {:else}
-    <ol class="steps num">
+    <ol class="steps num" id="{uid}-steps">
       {#each shown as { l, at, layer } (at)}
-        <li class:config={layer == null}>
+        {@const files = `${uid}-${layer}`}
+        <!-- Escape closes a layer's files before the layers they're in (opener.ts). -->
+        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+        <li class:config={layer == null} onkeydown={(e) => layer != null && open[layer] && closeOnEscape(e, files, () => toggle(layer))}>
           <!-- svelte-ignore a11y_no_static_element_interactions, a11y_no_noninteractive_tabindex -->
           <div class="step" class:openable={layer != null} role={layer != null ? 'button' : undefined} tabindex={layer != null ? 0 : undefined}
-            aria-expanded={layer != null ? !!open[layer] : undefined}
+            aria-expanded={layer != null ? !!open[layer] : undefined} aria-controls={layer != null && open[layer] ? files : undefined}
             title={layer != null ? 'What this layer added' : undefined}
             onclick={() => layer != null && toggle(layer)}
             onkeydown={(e) => { if (layer != null && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(layer); } }}>
@@ -96,7 +100,7 @@
           {/if}
           </div>
           {#if layer != null && open[layer]}
-            <div class="files" transition:unfold>
+            <div class="files" id={files} transition:unfold>
               <Files {vm} source={{ kind: 'layer', image: id, layer }} label={`layer ${sized.length - layer}`} inset />
             </div>
           {/if}

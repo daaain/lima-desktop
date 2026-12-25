@@ -1712,7 +1712,11 @@ test("An image's layers open under its line, config steps folded away, each laye
   assert.equal(await steps.count(), 4);
   assert.match(await steps.first().innerText(), /debian\.sh --arch arm64/);
   assert.match(await steps.last().innerText(), /COPY \. \/app/);
-  await detail.getByRole('button', { name: 'Show 3 config steps' }).click();
+  const config = detail.getByRole('button', { name: 'Show 3 config steps' });
+  assert.equal(await config.getAttribute('aria-expanded'), 'false');
+  assert.equal(await config.getAttribute('aria-controls'), await detail.locator('ol.steps').getAttribute('id'));
+  await config.click();
+  assert.equal(await detail.getByRole('button', { name: 'Hide 3 config steps' }).getAttribute('aria-expanded'), 'true');
   assert.equal(await steps.count(), 7);
   assert.match(await steps.first().innerText(), /debian\.sh --arch arm64/);
   assert.match(await steps.last().innerText(), /^config\s+CMD \["node", "server\.js"\]/);
@@ -2873,6 +2877,93 @@ test("Closing a container's detail, an image's layers or a volume's files gives 
   await opensAndCloses('atlas_frontend');
   await page.goto(`${base}/volumes`);
   await opensAndCloses(/^atlas_pgdata$/);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test('Escape in an open detail or on its line closes it, focus back on its line, and nothing does from elsewhere', async () => {
+  const { page, errors, close } = await open('/containers');
+  const line = (name) => page.locator('.line', { has: page.locator('.name', { hasText: name }) }).first();
+  const opener = (name) => line(name).locator('button.who');
+  const opens = async (name) => {
+    await opener(name).focus();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction((el) => el.getAttribute('aria-expanded') === 'true', await opener(name).elementHandle());
+    await still(page);
+    return page.locator(`[id="${await opener(name).getAttribute('aria-controls')}"]`);
+  };
+  const expanded = (name) => opener(name).getAttribute('aria-expanded');
+  const closesFrom = async (name, control) => {
+    await control.focus();
+    await page.keyboard.press('Escape');
+    assert.equal(await expanded(name), 'false', `Escape closes ${name}`);
+    assert.ok(await opener(name).evaluate((el) => el === document.activeElement), `focus is back on ${name}'s line`);
+    await page.waitForFunction(() => document.querySelectorAll('section.detail').length === 0);
+  };
+  const frontend = /^frontend/;
+  await closesFrom(frontend, (await opens(frontend)).getByRole('tab', { name: 'metrics' }));
+  await opens(frontend);
+  await closesFrom(frontend, opener(frontend));
+  // From the line's other buttons too, the focus staying where it is.
+  await opens(frontend);
+  const stop = line(frontend).getByRole('button', { name: /^Stop / });
+  await stop.focus();
+  await page.keyboard.press('Escape');
+  assert.equal(await expanded(frontend), 'false');
+  assert.ok(await stop.evaluate((el) => el === document.activeElement), 'focus stays on Stop');
+  // From elsewhere, another line too, it closes nothing.
+  const detail = await opens(frontend);
+  for (const elsewhere of [page.getByRole('checkbox', { name: 'running only' }), opener(/^graph-api/)]) {
+    await elsewhere.focus();
+    await page.keyboard.press('Escape');
+    assert.equal(await expanded(frontend), 'true');
+  }
+  // In the log's search it clears the words, or does nothing, as a field's Escape does.
+  await detail.getByRole('tab', { name: 'logs' }).focus();
+  await page.keyboard.press('Enter');
+  await detail.locator('.ln').first().waitFor();
+  const search = detail.getByRole('searchbox', { name: 'Search the log' });
+  await search.fill('error');
+  for (let i = 0; i < 2; i++) {
+    await page.keyboard.press('Escape');
+    assert.equal(await expanded(frontend), 'true', "a field's Escape is its own");
+  }
+  // The log's full window closes, and the detail it came from doesn't close with it.
+  await detail.getByRole('button', { name: 'Full window' }).focus();
+  await page.keyboard.press('Enter');
+  const win = page.getByRole('dialog', { name: /frontend-1's log$/ });
+  await win.waitFor();
+  await page.keyboard.press('Escape');
+  await win.waitFor({ state: 'hidden' });
+  await focusComesTo(page, 'Full window');
+  assert.equal(await expanded(frontend), 'true', 'only the window closes');
+  // A tooltip goes first.
+  await tabTo(page, detail.getByRole('button', { name: 'Full window' }));
+  await page.locator('[role=tooltip]').waitFor({ timeout: 1000 });
+  await page.keyboard.press('Escape');
+  assert.equal(await expanded(frontend), 'true', 'the tooltip goes first');
+  await page.keyboard.press('Escape');
+  assert.equal(await expanded(frontend), 'false');
+  // A VM's page alike.
+  await page.goto(`${base}/vm/harbor`);
+  await closesFrom(/^harbor-devbox/, (await opens(/^harbor-devbox/)).getByRole('tab', { name: 'metrics' }));
+  // A volume's files too.
+  await page.goto(`${base}/volumes`);
+  await volumesMeasured(page);
+  const files = await opens(/^atlas_pgdata$/);
+  await closesFrom(/^atlas_pgdata$/, files.getByRole('button', { name: 'pg_wal/' }));
+  // In an image's layers, a layer's files close first, the focus back on their step; then the layers.
+  await page.goto(`${base}/images`);
+  const layers = await opens('atlas_frontend');
+  const step = layers.locator('.step', { hasText: 'npm ci' });
+  await step.focus();
+  await page.keyboard.press('Enter');
+  await layers.locator('.files').getByRole('button', { name: 'var/' }).focus();
+  await page.keyboard.press('Escape');
+  assert.equal(await step.getAttribute('aria-expanded'), 'false');
+  assert.ok(await step.evaluate((el) => el === document.activeElement), "focus is back on the layer's step");
+  assert.equal(await expanded('atlas_frontend'), 'true', 'the layers stay');
+  await closesFrom('atlas_frontend', step);
   assert.deepEqual(errors, []);
   await close();
 });

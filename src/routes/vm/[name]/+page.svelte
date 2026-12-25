@@ -5,7 +5,7 @@
   import { api, type ContainerLive, type OomEvent, type Series, type VmStall } from '$lib/api';
   import { bytes } from '$lib/format';
   import { distinctKeys } from '$lib/keys';
-  import { detailId } from '$lib/opener';
+  import { closeOnEscape, detailId } from '$lib/opener';
   import { containersPart, containersSentence, cpuTip, gauges, memoryTip, vmHeadline } from '$lib/almanac';
   import { History } from '$lib/history.svelte';
   import type { Hint } from '$lib/rightsize';
@@ -322,7 +322,8 @@
       {#snippet lines(rows: ContainerLive[])}
         {@const keys = distinctKeys(rows, (c) => c.id)}
         {#each rows as c, n (keys[n])}
-          <div class="row" animate:glide>
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div class="row" animate:glide onkeydown={(e) => open.includes(c.id) && closeOnEscape(e, detailId(keys[n]), () => toggle(c.id))}>
             <ContainerLine vm={name} {c} history={history.get(lineHistory(name, c))} vmHistory={history.get(vm.entity)} vmCpus={i.cpus} vmMemory={i.memory} second="activity" now={live.snapshot?.updated}
               selected={open.includes(c.id)} controls={detailId(keys[n])} onselect={() => toggle(c.id)} onerror={(e) => (actionError = e)} />
             {#if open.includes(c.id)}
