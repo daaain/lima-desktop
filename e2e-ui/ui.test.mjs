@@ -2254,8 +2254,8 @@ test("Tooltips show after a short rest, not the browser's slow ones, and screen 
   const tip = page.locator('[role=tooltip]');
   await tip.waitFor({ timeout: 1000 });
   assert.match(await tip.textContent(), /Metrics history on disk/);
-  // The browser's own would show too, a second later: its title is gone, kept for screen readers.
-  assert.equal(await history.getAttribute('title'), null);
+  // The browser's own would show too, a second later: its title is emptied, kept for screen readers.
+  assert.equal(await history.getAttribute('title'), '');
   assert.match(await history.getAttribute('aria-description'), /Metrics history on disk/);
   // Off it, the tooltip goes.
   await page.mouse.move(2, 2);
@@ -2560,7 +2560,7 @@ test('A labelled element keeps its tooltip as its description once the pointer h
   assert.equal(await ranges.getAttribute('title'), said);
   await ranges.hover();
   await page.locator('[role=tooltip]').waitFor({ timeout: 1000 });
-  assert.equal(await ranges.getAttribute('title'), null);
+  assert.equal(await ranges.getAttribute('title'), '');
   assert.equal(await ranges.getAttribute('aria-description'), said);
   // Labelled by another element: a tooltip that says the same isn't said again, one that says more is.
   await page.evaluate(() => document.body.insertAdjacentHTML('beforeend',
@@ -2571,6 +2571,48 @@ test('A labelled element keeps its tooltip as its description once the pointer h
     await page.locator('[role=tooltip]').waitFor({ timeout: 1000 });
     assert.equal(await page.locator(`#${id}`).getAttribute('aria-description'), described, id);
   }
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("A tooltip's text goes or changes with what it's about, for screen readers too, whether it's open or was once", async () => {
+  const { page, errors, close } = await open('/images');
+  const tip = page.locator('[role=tooltip]');
+  const users = page.locator('.line', { has: page.locator('.name', { hasText: 'harbor-devbox' }) }).first().locator('.users');
+  await users.hover();
+  await tip.waitFor({ timeout: 1000 });
+  assert.equal(await tip.textContent(), 'Used by harbor-devbox');
+  assert.equal(await users.getAttribute('aria-description'), 'Used by harbor-devbox');
+  // A second container of the image: said at once, the pointer resting where it was.
+  const containers = (change) => page.evaluate((change) => {
+    window.__fakeAnswer = (cmd, args, answer) => cmd !== 'snapshot' ? answer : {
+      ...answer,
+      vms: answer.vms.map((v) => (v.instance.name !== 'harbor' ? v : {
+        ...v,
+        containers: v.containers.flatMap((c) => (c.name !== 'harbor-devbox' ? [c] : change === 'gone' ? [] : [c, { ...c, id: 'f'.repeat(64), name: 'second' }])),
+      })),
+    };
+  }, change);
+  await containers('two');
+  await page.waitForFunction(() => document.querySelector('[role=tooltip]')?.textContent === 'Used by harbor-devbox, second', null, { timeout: 5000 });
+  assert.equal(await users.getAttribute('aria-description'), 'Used by harbor-devbox, second');
+  // Put away, it's still right for a screen reader: one container again, then none.
+  await page.mouse.move(2, 2);
+  await tip.waitFor({ state: 'detached', timeout: 1000 });
+  await page.evaluate(() => (window.__fakeAnswer = undefined));
+  const described = (el, said) => page.waitForFunction(([el, said]) => el.getAttribute('aria-description') === said, [el, said], { timeout: 5000 });
+  const el = await users.elementHandle();
+  await described(el, 'Used by harbor-devbox');
+  await users.hover();
+  await tip.waitFor({ timeout: 1000 });
+  await containers('gone');
+  await tip.waitFor({ state: 'detached', timeout: 5000 });
+  await described(el, null);
+  assert.equal(await users.getAttribute('data-tip'), null);
+  await page.mouse.move(2, 2);
+  await users.hover();
+  await page.waitForTimeout(400);
+  assert.equal(await tip.count(), 0, 'and it stays gone');
   assert.deepEqual(errors, []);
   await close();
 });
