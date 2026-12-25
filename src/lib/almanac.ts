@@ -5,6 +5,7 @@ import type { Hint } from './rightsize';
 import { bytes, cores, MiB, permille, uptime } from './format';
 import type { RichTip, TipRow } from './richTip';
 import { inRange, rangeMs, theLast, type RangeKey } from './ranges';
+import type { Marker } from './oom';
 import { visible } from './visible';
 
 /** Past this share of an allocation a figure, its bar and its sentence turn to the warning colour. */
@@ -334,17 +335,25 @@ export function sketch(band: Band | undefined, scale: number | undefined): Sketc
   return { columns, max: Math.max(...peaks, ...seen) };
 }
 
+/** A time of day, with seconds where moments `width` apart need them to be told apart. */
+const clock = (t: number, width: number) =>
+  new Date(t).toLocaleTimeString('en-GB', width < 120_000 ? { hour: '2-digit', minute: '2-digit', second: '2-digit' } : { hour: '2-digit', minute: '2-digit' });
+const day = (t: number) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+
 /** A chart column's stretch of time, from its start `at`, `width` long: "13:32–13:46"; with seconds
  * where a column is under two minutes, and past a day its day too (the end's only where it differs). */
 export function stretchSaid(at: number | undefined, width: number, over: RangeKey): string {
   if (at == null) return '';
   const end = at + width;
-  const time = (t: number) =>
-    new Date(t).toLocaleTimeString('en-GB', width < 120_000 ? { hour: '2-digit', minute: '2-digit', second: '2-digit' } : { hour: '2-digit', minute: '2-digit' });
-  const day = (t: number) => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  const time = (t: number) => clock(t, width);
   if (rangeMs(over) <= 86_400_000) return `${time(at)}–${time(end)}`;
   return `${day(at)} ${time(at)}–${day(end) === day(at) ? '' : `${day(end)} `}${time(end)}`;
 }
+
+/** A moment on a full chart, whose moments are `width` apart, as short as `stretchSaid`'s: "13:32",
+ * "13:32:06", and past a day "10 Nov 13:32". */
+export const momentSaid = (at: number, width: number, over: RangeKey) =>
+  rangeMs(over) <= 86_400_000 ? clock(at, width) : `${day(at)} ${clock(at, width)}`;
 
 /** How long a chart's column is: "36 s", "14 min", "1.7 h". */
 export function columnSaid(width: number): string {
@@ -402,6 +411,83 @@ export function bandPeak(band: Band | undefined): number | undefined {
   let peak: number | undefined;
   for (const v of band?.max ?? []) if (v != null && (peak == null || v > peak)) peak = v;
   return peak;
+}
+
+/** A band's average over the range, of the stretches with readings; undefined without any. */
+export function bandAverage(band: Band | undefined): number | undefined {
+  const seen = (band?.avg ?? []).filter((v) => v != null);
+  return seen.length ? seen.reduce((a, b) => a + b, 0) / seen.length : undefined;
+}
+
+// What a chart says to who can't see it (docs/accessibility.md): facts, the same ones in the same
+// words for the small charts above the bars and the full ones. No "rising" or "steady": that would
+// be a judgement, often of noise.
+
+/** A band over the range: "2.1 GiB on average, 3.9 GiB at its highest", the highest with `when` it
+ * was if asked; null without readings. */
+function rangeSaid(band: Band | undefined, say: (v: number) => string, when?: (i: number) => string): string | null {
+  const average = bandAverage(band);
+  if (average == null) return null;
+  const said = `${say(average)} on average`;
+  const peak = bandPeak(band);
+  if (peak == null) return said;
+  if (say(peak) === say(average)) return `${said} and at its highest`;
+  return `${said}, ${say(peak)} at its highest${when ? ` (${when(band!.max.indexOf(peak))})` : ''}`;
+}
+
+/** A chart above a bar (Sketch) in words. Not its latest figure, which each is drawn beside;
+ * `peakBeside` where its highest is too. */
+export function sketchLabel(o: { label: string; over: RangeKey; band: Band | undefined; say: (v: number) => string; of: string; peakBeside?: boolean }): string {
+  const said = rangeSaid(o.peakBeside && o.band ? { ...o.band, max: [] } : o.band, o.say);
+  return `${o.label}, ${theLast(o.over)}: ${said ? `${said}, ${o.of}` : 'no readings'}`;
+}
+
+/** A container's (or project's) memory chart (MemoryShare) in words: its average, as its latest and
+ * its peak are beside it, and its VM's figures in the VM's own heading or page. */
+export function shareLabel(o: { over: RangeKey; who: string; me: Band | undefined; vmMemory: number }): string {
+  const average = bandAverage(o.me);
+  const said = average == null ? `no readings of ${o.who}` : `${o.who} ${bytes(average)} on average, of the VM's ${bytes(o.vmMemory)}`;
+  return `Memory, ${theLast(o.over)}: ${said}`;
+}
+
+/** A full chart's name: "Memory chart, harbor, the last 24 h". */
+export const chartName = (o: { label: string; whose: string; over: RangeKey }) => `${o.label} chart, ${o.whose}, ${theLast(o.over)}`;
+
+/** How far apart a series' moments are, in ms: 0 with fewer than two. */
+export const momentWidth = (ts: number[]) => (ts.length > 1 ? (ts[ts.length - 1] - ts[0]) / (ts.length - 1) : 0);
+
+/** A full chart in a sentence a line, before anyone steps through it: its latest figure, its
+ * average, and its highest with when it was; then the allocation, and what's marked on it. */
+export function chartSummary(o: {
+  series: Series | null; over: RangeKey; lines: { key: string; label: string; scale?: number }[];
+  say: (v: number) => string; ceiling?: number; markers: readonly Marker[];
+}): string {
+  if (!o.series?.ts.length) return '';
+  const { ts, metrics } = o.series;
+  const when = (t: number) => momentSaid(t, momentWidth(ts), o.over);
+  const said = o.lines.filter((l) => metrics[l.key]).map((l) => {
+    const band = metrics[l.key];
+    const say = (v: number) => o.say(v * (l.scale ?? 1));
+    const latest = band.avg.findLast((v) => v != null);
+    const range = rangeSaid(band, say, (i) => when(ts[i]));
+    return latest == null || !range ? `${l.label}: no readings.` : `${l.label}: latest ${say(latest)}, ${range}.`;
+  });
+  if (o.ceiling != null) said.push(`allocated: ${o.say(o.ceiling)}.`);
+  // Those drawn on it: a stall that began before the range is shaded from its start.
+  const marked = o.markers.filter((m) => m.ts <= ts[ts.length - 1] && (m.until ?? m.ts) >= ts[0]);
+  if (marked.length) {
+    const last = marked.reduce((a, b) => (b.ts > a.ts ? b : a));
+    said.push(`${marked.length === 1 ? 'Marked on it:' : `${marked.length} marked on it, the latest`} ${last.label} (${when(last.ts)}).`);
+  }
+  return said.join(' ');
+}
+
+/** One moment of a full chart: "13:32: used 3.0 GiB, peak (cgroup) 3.9 GiB; OOM node", its ends
+ * said as such ("Latest, 13:32: …"), so it's known there's nothing further that way. */
+export function readingSaid(o: { when: string; end?: 'latest' | 'earliest'; lines: { label: string; value: string | null }[]; marks: string[] }): string {
+  const end = o.end ? `${o.end === 'latest' ? 'Latest' : 'Earliest'}, ` : '';
+  const read = o.lines.map((l) => `${l.label} ${l.value ?? 'no reading'}`).join(', ');
+  return [`${end}${o.when}: ${read}`, ...new Set(o.marks)].join('; ');
 }
 
 /** A VM's heading over its containers: its memory in use now against what it has, as the overview

@@ -5,12 +5,12 @@
   // (a minute apart at most), not with every live reading.
   import { untrack } from 'svelte';
   import type { Band } from './api';
-  import { bandPeak, columnSaid, shareCard, shareChart, stretchSaid } from './almanac';
+  import { bandPeak, columnSaid, shareCard, shareChart, shareLabel, stretchSaid } from './almanac';
   import { tipText } from './richTip';
   import { showCard } from './richTip.svelte';
   import { OWN_TIP, tooltip } from './tipState.svelte';
   import { range } from './range.svelte';
-  import { rangeMs, SKETCH_POINTS, theLast } from './ranges';
+  import { rangeMs, SKETCH_POINTS } from './ranges';
 
   let { me, vm, ts, vmMemory, hot = false, who = 'this container' }: {
     /** This container's `mem` and its VM's `mem_used`, over the same columns (history.svelte.ts). */
@@ -21,6 +21,7 @@
   } = $props();
 
   const chart = $derived(shareChart(me, vm, vmMemory));
+  const inWords = $derived(shareLabel({ over: range.key, who, me, vmMemory }));
   // The column under the pointer, read out by the app's tooltip (Tooltip.svelte). Read again as the
   // history moves on under a resting pointer, so an open card never says an old stretch; one put away
   // (a click, a key, a scroll, the window left: Tooltip.svelte) stays away until the pointer moves.
@@ -53,7 +54,7 @@
 </script>
 
 {#if chart}
-  <div class="share" class:hot role="img" aria-label={`Memory, ${theLast(range.key)}: ${who}'s part of its VM's memory in use`}
+  <div class="share" class:hot role="img" aria-label={inWords}
     {...{ [OWN_TIP]: '' }} onpointermove={move} onpointerleave={leave}>
     <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
       <line class="ceiling" x1="0" x2="100" y1={chart.ceiling} y2={chart.ceiling} />

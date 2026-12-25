@@ -6,22 +6,25 @@
   // are one stepped path, so touching columns leave no anti-aliased seam between them.
   import { untrack } from 'svelte';
   import type { Band } from './api';
-  import { bandPeak, CHART_HEADROOM, columnSaid, sketch, sketchCard, stretchSaid } from './almanac';
+  import { bandPeak, CHART_HEADROOM, columnSaid, sketch, sketchCard, sketchLabel, stretchSaid } from './almanac';
   import { tipText } from './richTip';
   import { showCard } from './richTip.svelte';
   import { OWN_TIP, tooltip } from './tipState.svelte';
   import { range } from './range.svelte';
-  import { rangeMs, SKETCH_POINTS, theLast } from './ranges';
+  import { rangeMs, SKETCH_POINTS } from './ranges';
 
-  let { band, ts, scale, say, of, hot = false, label }: {
+  let { band, ts, scale, say, of, hot = false, label, peakBeside = false }: {
     /** The metric over the range (history.svelte.ts), its times, and its full scale. */
     band: Band | undefined; ts: number[] | undefined; scale: number | undefined;
     /** How a value is said in the readout ("2.4 GiB", "2.1"), and what of ("of 7.8 GiB", "of 4 cores"). */
     say: (v: number) => string; of: string;
     hot?: boolean; label: string;
+    /** Its peak is said beside it, so its label doesn't say it again. */
+    peakBeside?: boolean;
   } = $props();
 
   const drawn = $derived(sketch(band, scale));
+  const inWords = $derived(sketchLabel({ label, over: range.key, band, say, of, peakBeside }));
 
   // Heights in percent of the box, side by side across its width, as one area of columns.
   function steps(heights: number[]): string {
@@ -70,7 +73,7 @@
 </script>
 
 {#if drawn}
-  <div class="sketch" class:hot role="img" aria-label={`${label}, ${theLast(range.key)}: up to ${drawn.max.toFixed(0)} % of the scale`}
+  <div class="sketch" class:hot role="img" aria-label={inWords}
     {...{ [OWN_TIP]: '' }} onpointermove={move} onpointerleave={leave}>
     <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
       <line class="ceiling" x1="0" x2="100" y1={ceiling} y2={ceiling} />

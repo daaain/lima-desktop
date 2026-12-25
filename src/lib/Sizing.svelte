@@ -15,7 +15,7 @@
   import TipRows from './TipRows.svelte';
   import { textTip } from './textTip';
 
-  let { inst, entity, latest, from, to, over, oomEvents, stalls, eventsFor, series, markers, memoryParts, cpuParts, hints = $bindable([]) }: {
+  let { inst, entity, latest, from, to, over, oomEvents, stalls, eventsFor, series, seriesOver, markers, memoryParts, cpuParts, hints = $bindable([]) }: {
     inst: Instance; entity?: number; latest: Latest; from: number; to: number;
     /** The range [from, to] is, for the verdicts to say. */
     over: RangeKey;
@@ -26,6 +26,8 @@
     /** The VM and range `oomEvents` and `stalls` were fetched for. */
     eventsFor: { vm: string; over: RangeKey } | null;
     series: Series | null;
+    /** The range `series` was fetched for: the charts' names say it, not one just chosen, until its own lands. */
+    seriesOver: RangeKey;
     /** OOM kills and stalls to mark on the memory chart. */
     markers: Marker[];
     /** Where its memory and CPU go now (almanac.memoryTip, cpuTip): its bars split as the overview's
@@ -150,7 +152,7 @@
         <p class="note">{vzMemoryNote(latest.host_rss, latest.mem_used)}</p>
       {/if}
     </div>
-    <Chart data={series} format={(v) => bytes(v)} ceiling={inst.memory} {markers}
+    <Chart label="Memory" whose={inst.name} over={seriesOver} data={series} format={(v) => bytes(v)} ceiling={inst.memory} {markers}
       lines={[{ key: 'mem_used', label: 'used in the guest', color: '--series-1' }, { key: 'host_rss', label: 'RAM on your computer', color: '--series-3' }]} />
   </figure>
   <figure>
@@ -166,7 +168,7 @@
         inside={cpuParts?.bar?.inside} tip={cpuParts} />
       {#if cpuParts}<div class="parts"><TipRows rows={cpuParts.rows} /></div>{/if}
     </div>
-    <Chart data={series} format={cpuLabel} ceiling={inst.cpus * 1000}
+    <Chart label="CPU" whose={inst.name} over={seriesOver} data={series} format={cpuLabel} say={(v) => `${cores(v)} cores`} ceiling={inst.cpus * 1000}
       lines={[{ key: 'cpu_mc', label: 'guest', color: '--series-1' }, { key: 'host_cpu_mc', label: 'hypervisor on your computer', color: '--series-3' }]} />
   </figure>
   <figure>
@@ -180,7 +182,7 @@
       </div>
       <p class="note">The share of time work waited: "some" is at least one task, "all" every task at once.</p>
     </div>
-    <Chart data={series} format={(v) => `${v.toFixed(1)} %`}
+    <Chart label="Pressure" whose={inst.name} over={seriesOver} data={series} format={(v) => `${v.toFixed(1)} %`}
       lines={[{ key: 'psi_mem_some', label: 'memory, some', color: '--series-2', scale: 0.1 }, { key: 'psi_mem_full', label: 'memory, all', color: '--series-3', scale: 0.1 }, { key: 'psi_cpu_some', label: 'cpu', color: '--series-1', scale: 0.1 }]} />
   </figure>
   <figure>
@@ -194,7 +196,7 @@
       </div>
       <Bar pct={share(diskUsed, diskSize)} label="Disk used, against the allocation" />
     </div>
-    <Chart data={series} format={(v) => bytes(v)} ceiling={diskSize}
+    <Chart label="Disk" whose={inst.name} over={seriesOver} data={series} format={(v) => bytes(v)} ceiling={diskSize}
       lines={[{ key: 'store_used', label: 'container store', color: '--series-1' }, { key: 'host_disk_alloc', label: 'image on your computer', color: '--series-3' }]} />
   </figure>
 </div>
