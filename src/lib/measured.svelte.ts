@@ -5,6 +5,7 @@
 import { api } from './api';
 import { imageOwnSizes } from './images';
 import { fromEachVm, type VmError } from './perVm';
+import { press } from './press';
 import { volumeUsage, type VolumeUsage } from './volumes';
 
 export interface Measurement {
@@ -21,6 +22,9 @@ class Measured {
   #pending = $state(0);
   /** VM → when it was last asked to be measured, ms. */
   #tried = new Map<string, number>();
+  #asks = 0;
+  /** VM → the last measurement asked of it, while that's under way. */
+  #underWay = new Map<string, number>();
 
   get measuring() {
     return this.#pending > 0;
@@ -35,21 +39,30 @@ class Measured {
 
   async measure(vms: string[]) {
     if (vms.length === 0) return;
-    for (const vm of vms) this.#tried.set(vm, Date.now());
+    const ask = ++this.#asks;
+    for (const vm of vms) {
+      this.#tried.set(vm, Date.now());
+      this.#underWay.set(vm, ask);
+    }
     this.#pending++;
     const { ok, failed } = await fromEachVm(vms, api.systemDf);
     const at = Date.now();
+    // It re-sorts the lines, one of which may be being clicked.
+    await press.over();
+    // A VM asked again since (after a removal) has a newer answer, or one coming: this one is stale.
+    const last = ({ vm }: { vm: string }) => this.#underWay.get(vm) === ask;
     const next = { ...this.byVm };
-    for (const { vm, value } of ok) next[vm] = { at, images: imageOwnSizes(value), volumes: volumeUsage(value) };
-    for (const { vm } of failed) delete next[vm];
+    for (const { vm, value } of ok.filter(last)) next[vm] = { at, images: imageOwnSizes(value), volumes: volumeUsage(value) };
+    for (const { vm } of failed.filter(last)) delete next[vm];
     this.byVm = next;
-    this.failed = [...this.failed.filter((f) => !vms.includes(f.vm)), ...failed];
+    this.failed = [...this.failed.filter((f) => !last(f)), ...failed.filter(last)];
+    for (const vm of vms) if (last({ vm })) this.#underWay.delete(vm);
     this.#pending--;
   }
 
-  /** After a removal or prune in `vm`: its sizes are stale, so measure it again if it was measured. */
+  /** After a removal or prune in `vm`: its sizes are stale, so measure it again if it was measured, or is being. */
   async changed(vm: string) {
-    if (this.byVm[vm]) await this.measure([vm]);
+    if (this.byVm[vm] || this.#underWay.has(vm)) await this.measure([vm]);
   }
 
   /** The measurement of each of `vms`, or null unless every one of them has one. */
