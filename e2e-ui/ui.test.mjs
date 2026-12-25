@@ -2911,6 +2911,41 @@ test('The first Tab stop skips the masthead, on every page of the main window an
   await close();
 });
 
+test("Walking a list backwards with the keyboard never leaves the focus under its VM's heading, pinned at the top", async () => {
+  for (const path of ['/containers', '/images', '/volumes']) {
+    // Narrow enough for a heading's sentence to take two lines.
+    const { page, errors, close } = await open(path, { width: 960, height: 600 });
+    await page.locator('.line').first().waitFor();
+    if (path !== '/containers') await page.getByRole('button', { name: 'Measure again' }).waitFor();
+    // With a detail open, as its controls pass under the heading too.
+    await page.locator('.line').nth(2).locator('button.who').click();
+    await page.locator('section.detail').waitFor();
+    await still(page);
+    await page.locator('.line button').last().focus();
+    let stops = 0;
+    const under = [];
+    for (;;) {
+      const at = await page.evaluate(() => {
+        const el = document.activeElement;
+        const head = el.closest('.lines section')?.querySelector('.vm-head, .group-head');
+        if (!head) return null;
+        const [e, h] = [el, head].map((x) => x.getBoundingClientRect());
+        // One taller than what's left of the window can't be all in view.
+        const fits = e.height < innerHeight - h.height;
+        return { name: el.getAttribute('aria-label') ?? el.textContent.trim().slice(0, 40), under: !head.contains(el) && fits && e.top < h.bottom && e.bottom > h.top };
+      });
+      if (!at) break;
+      stops++;
+      if (at.under) under.push(at.name);
+      await page.keyboard.press(SHIFT_TAB);
+    }
+    assert.ok(stops > 20, `${path}: walked ${stops} stops`);
+    assert.deepEqual(under, [], path);
+    assert.deepEqual(errors, []);
+    await close();
+  }
+});
+
 test('The full-window log gives focus back to its Full window button as it closes, by Escape or its own button', async () => {
   const { page, errors, close } = await open('/containers');
   const line = page.locator('.line', { has: page.locator('.name', { hasText: /^frontend/ }) }).first();

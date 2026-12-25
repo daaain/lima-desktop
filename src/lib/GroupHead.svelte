@@ -78,6 +78,8 @@
   .acts { display: flex; gap: 0.4rem; padding-bottom: 0.2rem; }
   .acts :global(button) { height: 1.9rem; padding: 0 0.8rem; font-size: 0.82rem; }
   p.note, p.error { margin-top: 0.5rem; }
+  /* As VmHead's. */
+  @media (min-width: 861px) { :global(html:has(.group-head)) { scroll-padding-top: 8.5rem; } }
   @media (max-width: 860px) {
     .group-head { position: static; grid-template-columns: minmax(0, 1fr) auto; }
     .head { grid-column: 1 / -1; }
