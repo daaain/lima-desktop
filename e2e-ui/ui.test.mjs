@@ -2374,6 +2374,41 @@ test("A range chosen just before the focus comes to a chart is said once it's in
   await close();
 });
 
+test('A refresh that fails under the keyboard says nothing by itself; a key then says there are no readings, until there are', async () => {
+  const { page, errors, close } = await open('/vm/harbor', { height: 1600, init: () => localStorage.setItem('range', '15m') });
+  const memory = page.getByRole('slider').first();
+  await memory.waitFor();
+  await memory.focus();
+  await page.keyboard.press('ArrowLeft');
+  const read = () => memory.evaluate((el) => [el.getAttribute('aria-valuetext'), document.getElementById(el.getAttribute('aria-describedby') ?? '')?.textContent]);
+  const was = await read();
+  let minutes = 0;
+  /** The charts fetched again, a little later, with an answer or none. */
+  const refresh = async (fails) => {
+    await page.evaluate((fails) => {
+      window.__asked = 0;
+      window.__fakeSeries = (_args, answer) => { window.__asked++; if (fails) throw new Error('no'); return answer; };
+    }, fails);
+    await page.clock.setFixedTime(new Date(NOW.getTime() + ++minutes * 60_000));
+    await page.waitForFunction(() => window.__asked > 2, null, { timeout: 10_000 });
+  };
+  await page.evaluate(() => {
+    window.__said = [];
+    new MutationObserver(() => window.__said.push(document.activeElement.getAttribute('aria-valuetext'))).observe(document.activeElement, { attributeFilter: ['aria-valuetext', 'aria-valuenow'] });
+  });
+  await refresh(true);
+  await refresh(false);
+  assert.deepEqual(await page.evaluate(() => window.__said), []);
+  assert.deepEqual(await read(), was);
+  await refresh(true);
+  await page.keyboard.press('ArrowLeft');
+  assert.equal((await read())[0], 'No readings');
+  await refresh(false);
+  await page.waitForFunction(() => /used in the guest [\d.]+ GiB/.test(document.activeElement.getAttribute('aria-valuetext')));
+  assert.deepEqual(errors, []);
+  await close();
+});
+
 test("A pointer on a chart doesn't take the focus, and moving it takes over from the keyboard", async () => {
   const { page, errors, close } = await open('/vm/harbor', { height: 1600, init: () => localStorage.setItem('range', '24h') });
   const charts = page.locator('.chart');

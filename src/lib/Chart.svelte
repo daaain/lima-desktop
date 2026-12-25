@@ -271,16 +271,17 @@
   let focused = $state(false);
   const readable = $derived(!!data && lines.some((l) => data.metrics[l.key]?.avg.some((v) => v != null)));
 
-  // What's drawn, but for its newest readings: with the focus on it, the summary is kept while this is the same.
-  const drawnOf = $derived(readable ? chartName({ label, whose, over }) : null);
-  let summed = { of: null as string | null, text: '' };
+  // With the focus on it, the summary is kept while the chart is of the same thing, a refresh that
+  // failed included; one made with no readings, only until there are some.
+  const name = $derived(chartName({ label, whose, over }));
+  let summed = { of: '', text: '' };
   const summary = $derived(
-    (focused && summed.of === drawnOf ? summed : (summed = { of: drawnOf, text: chartSummary({ series: data, over, lines, say, ceiling, markers }) })).text,
+    (focused && summed.of === name && (summed.text || !readable) ? summed : (summed = { of: name, text: chartSummary({ series: data, over, lines, say, ceiling, markers }) })).text,
   );
 
   // Not while there's nothing to step through; but the focus isn't dropped as a fetch fails under it.
   const slider = $derived(!readable && !focused ? {} : {
-    role: 'slider', tabindex: 0, 'aria-label': chartName({ label, whose, over }), 'aria-describedby': summary ? `${uid}-summary` : undefined,
+    role: 'slider', tabindex: 0, 'aria-label': name, 'aria-describedby': summary ? `${uid}-summary` : undefined,
     'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': said.now, 'aria-valuetext': said.text,
   });
 
@@ -318,8 +319,7 @@
   }
 
   function step(e: KeyboardEvent) {
-    // With no readings the last plot may still be there, but it isn't of what the chart is named for.
-    if (!plot || !readable || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (!plot || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
     const xs = plot.data[0];
     const moments = measuredMoments(plot.data, measured);
     // From where it is, else the moment pointed at, else the one just said, though newer ones have come in since.
@@ -327,6 +327,8 @@
     const to = momentFor(e.key, from == null ? moments.length - 1 : nearestMoment(xs, moments, from), moments.length);
     if (to == null) return;
     e.preventDefault();
+    // The last plot is still there, but it may not be of what the chart is named for.
+    if (!readable) return void (said = NOTHING);
     const x = xs[moments[to]];
     stepped = { x, at: x, by: me };
     point(plot, cursorAt(plot, x));
@@ -364,10 +366,13 @@
     if (data && host) update(data);
   });
 
-  // After the plot has it (above): another range, or none, landing under the focus.
+  // After the plot has it (above): another range landing under the focus, or failing to; or readings,
+  // where it has said there are none. Not a refresh failing: the next may not.
+  let toldOf = '';
   $effect(() => {
-    void drawnOf;
-    untrack(() => { if (focused) tellAgain(); });
+    const [another, back] = [name !== toldOf, readable]; // Both read each time, so that both are followed.
+    toldOf = name;
+    untrack(() => { if (focused && (another || (back && said === NOTHING))) tellAgain(); });
   });
 
   $effect(() => {

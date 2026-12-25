@@ -71,7 +71,7 @@ export function marksAt(markers: readonly Marker[], xs: ArrayLike<number>, momen
       const [start, end] = [m.ts / 1000, (m.until ?? m.ts) / 1000];
       if (start > to || end < from) return false;
       const said = m.until == null ? nearestMoment(xs, moments, start) : Math.max(0, moments.findLastIndex((i) => xs[i] <= start));
-      return (x >= start && x <= end) || (start >= from && said === at);
+      return (x >= start && x <= end) || said === at;
     })
     .map((m) => m.label);
 }
