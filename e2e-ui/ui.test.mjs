@@ -112,6 +112,8 @@ for (const dark of [false, true]) {
     // ember has stopped answering, which outranks the two VMs past three quarters.
     assert.equal(await page.getByRole('heading', { level: 1 }).innerText(), "ember isn't answering.");
     const atlas = page.locator('article', { hasText: 'atlas' }).first();
+    // Each VM's part of the page is named for it.
+    assert.equal(await page.getByRole('article', { name: 'atlas', exact: true }).count(), 1);
     // Pressure is work waiting: "stalled" is kept for a VM that has stopped answering.
     assert.match(await atlas.innerText(), /\d+ % · waiting \d+\.\d %/);
     assert.doesNotMatch(await atlas.innerText(), /· stalled/);
@@ -2871,6 +2873,40 @@ test("Closing a container's detail, an image's layers or a volume's files gives 
   await opensAndCloses('atlas_frontend');
   await page.goto(`${base}/volumes`);
   await opensAndCloses(/^atlas_pgdata$/);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test('The first Tab stop skips the masthead, on every page of the main window and not in the popover', async () => {
+  const { page, errors, close } = await open('/containers');
+  await page.locator('.line').first().waitFor();
+  const skip = page.getByRole('link', { name: 'Skip to main content' });
+  // Out of sight until the keyboard comes to it, then a button's size at the top of the window.
+  const seen = () => skip.evaluate((el) => { const r = el.getBoundingClientRect(); return r.width > 20 && r.height > 20 && r.top >= 0 && r.left >= 0 && getComputedStyle(el).opacity !== '0'; });
+  const skips = async (url) => {
+    assert.equal(await seen(), false, 'out of sight');
+    await page.keyboard.press(TAB);
+    assert.equal(await focused(page), 'Skip to main content');
+    assert.equal(await seen(), true, 'in sight with the focus');
+    await page.keyboard.press('Enter');
+    assert.ok(await page.evaluate(() => document.activeElement.matches('main')), 'focus is on the main content');
+    assert.equal(new URL(page.url()).pathname + new URL(page.url()).hash, url, 'the address is as it was');
+    await page.keyboard.press(TAB);
+    assert.ok(await page.evaluate(() => document.activeElement !== document.body && !!document.activeElement.closest('main')), 'Tab goes on in it');
+  };
+  await skips('/containers');
+  // Gone to by a link in the app, a page starts from the top again.
+  await page.getByRole('link', { name: 'Images', exact: true }).focus();
+  await page.keyboard.press('Enter');
+  await page.waitForURL('**/images');
+  await page.locator('.line').first().waitFor();
+  await skips('/images');
+  // A click in the page puts the focus where it always did, not on the whole of it.
+  await page.getByRole('heading', { level: 1 }).click();
+  assert.equal(await page.evaluate(() => document.activeElement.tagName), 'BODY');
+  await page.goto(`${base}/menubar?tab=mem`);
+  await page.getByRole('tab', { name: 'Memory' }).waitFor();
+  assert.equal(await skip.count(), 0);
   assert.deepEqual(errors, []);
   await close();
 });
