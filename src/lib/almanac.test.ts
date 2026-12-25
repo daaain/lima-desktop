@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   bandPeak, bandRise, containersHeadline, containersSentence, countWord, projectSaid, exitedSentence, fullWindow, holdsSentence, intervalPhrase, ownLimit, pressureSentence, rowMemory,
-  restartNote, runsSentence, stretchSaid, sketchCard, shareCard, containersPart, partSaid, partsLabel, memoryFlags, memoryTip, cpuTip, fleetHeadline, hostBar, hostRamSentence, quarters, selfMemory, vzMemoryNote, share, shareChart, sketch, unusedHeadline, unusedLede, vmHeadline, vmSentence, vmHeadMemory, stalledSaid,
+  restartNote, runsSentence, stretchSaid, sketchCard, sketchLabel, shareCard, shareLabel, bandAverage, chartName, chartSummary, momentSaid, readingSaid, containersPart, partSaid, partsLabel, memoryFlags, memoryTip, cpuTip, fleetHeadline, hostBar, hostRamSentence, quarters, selfMemory, vzMemoryNote, share, shareChart, sketch, unusedHeadline, unusedLede, vmHeadline, vmSentence, vmHeadMemory, stalledSaid,
 } from './almanac';
 import type { Latest } from './api';
 import type { Hint } from './rightsize';
@@ -204,6 +204,82 @@ describe('sketchCard', () => {
   });
   it('says when the stretch has no readings', () => {
     expect(card(null, null).rows.map((r) => r.name)).toEqual(['No readings in these 14 min', 'Peak in the last 24 h']);
+  });
+});
+
+describe('what a chart says without being seen', () => {
+  const GiB = 1024 ** 3;
+  const min = 60_000;
+  const at = new Date(2026, 10, 10, 13, 32).getTime();
+  const flat = (...xs: (number | null)[]) => ({ min: xs, avg: xs, max: xs });
+  const mem = { min: [1 * GiB, null, 2 * GiB], avg: [1.2 * GiB, null, 3 * GiB], max: [3.9 * GiB, null, 3.1 * GiB] };
+  const say = (v: number) => bytes(v);
+
+  it('averages the stretches that have readings', () => {
+    expect(bandAverage(flat(1, null, 3))).toBe(2);
+    expect(bandAverage(flat(null))).toBeUndefined();
+    expect(bandAverage(undefined)).toBeUndefined();
+  });
+
+  it("a chart above a bar gives the range's average and highest, against its scale", () => {
+    expect(sketchLabel({ label: 'Memory', over: '1h', band: mem, say, of: 'of 7.8 GiB' }))
+      .toBe('Memory, the last hour: 2.1 GiB on average, 3.9 GiB at its highest, of 7.8 GiB');
+  });
+  it("leaves out a peak that's said beside it, and says one figure once", () => {
+    expect(sketchLabel({ label: 'Memory', over: '1h', band: mem, say, of: 'of 7.8 GiB', peakBeside: true }))
+      .toBe('Memory, the last hour: 2.1 GiB on average, of 7.8 GiB');
+    expect(sketchLabel({ label: 'Disk', over: '24h', band: flat(GiB, GiB), say, of: 'of 59.9 GiB' }))
+      .toBe('Disk, the last 24 h: 1.0 GiB on average and at its highest, of 59.9 GiB');
+  });
+  it("a container's memory chart gives its average, whose it is and the VM's memory", () => {
+    expect(shareLabel({ over: '24h', who: 'this container', me: mem, vmMemory: 48 * GiB }))
+      .toBe("Memory, the last 24 h: this container 2.1 GiB on average, of the VM's 48.0 GiB");
+    expect(shareLabel({ over: '24h', who: 'this project', me: flat(null), vmMemory: 48 * GiB }))
+      .toBe('Memory, the last 24 h: no readings of this project');
+  });
+
+  it('a full chart is named for what it measures, whose, and over what', () => {
+    expect(chartName({ label: 'Block I/O', whose: 'harbor-app-1', over: '6h' })).toBe('Block I/O chart, harbor-app-1, the last 6 h');
+  });
+
+  it('a moment is a time, with seconds where they tell two apart, and its day past a day', () => {
+    expect(momentSaid(at, 3 * min, '24h')).toBe('13:32');
+    expect(momentSaid(at, 6_000, '1h')).toBe('13:32:00');
+    expect(momentSaid(at, 17 * min, '7d')).toBe('10 Nov 13:32');
+  });
+
+  const ts = [at, at + 3 * min, at + 6 * min];
+  const series = { sampleSecs: 60, ts, metrics: { mem_used: mem, host_rss: flat(4 * GiB, null, null), psi: flat(5, null, 8), none: flat(null, null, null) } };
+  const summary = (o: Partial<Parameters<typeof chartSummary>[0]> = {}) =>
+    chartSummary({ series, over: '24h', lines: [{ key: 'mem_used', label: 'used in the guest' }], say, markers: [], ...o });
+  it('sums up each line: its latest, its average, and its highest with when it was', () => {
+    expect(summary({ ceiling: 8 * GiB, lines: [{ key: 'mem_used', label: 'used in the guest' }, { key: 'host_rss', label: 'RAM on your computer' }] })).toBe(
+      'used in the guest: latest 3.0 GiB, 2.1 GiB on average, 3.9 GiB at its highest (13:32). ' +
+      'RAM on your computer: latest 4.0 GiB, 4.0 GiB on average and at its highest. allocated: 8.0 GiB.',
+    );
+  });
+  it('gives the figures as the chart plots them, says a line with no readings, and leaves out one never measured', () => {
+    expect(summary({ say: (v) => `${v.toFixed(1)} %`, lines: [{ key: 'psi', label: 'cpu', scale: 0.1 }, { key: 'none', label: 'all' }, { key: 'missing', label: 'x' }] }))
+      .toBe('cpu: latest 0.8 %, 0.7 % on average, 0.8 % at its highest (13:38). all: no readings.');
+    expect(summary({ series: null })).toBe('');
+    expect(summary({ series: { sampleSecs: 0, ts: [], metrics: {} }, ceiling: GiB })).toBe('');
+  });
+  it("counts what's marked on it, in the time it covers", () => {
+    const oom = { ts: at + 1 * min, label: 'OOM node' };
+    const stall = { ts: at + 3 * min, until: at + 5 * min, label: 'stalled' };
+    expect(summary({ markers: [oom] })).toMatch(/ Marked on it: OOM node \(13:33\)\.$/);
+    expect(summary({ markers: [stall, oom] })).toMatch(/ 2 marked on it, the latest stalled \(13:35\)\.$/);
+    expect(summary({ markers: [{ ts: at - 60 * min, label: 'OOM node' }] })).not.toMatch(/arked/);
+  });
+
+  it("a moment's reading says when, each line's value, and what's marked on it", () => {
+    const lines = [{ label: 'used', value: '3.0 GiB' }, { label: 'peak (cgroup)', value: null }];
+    expect(readingSaid({ when: '13:32', lines, marks: [] })).toBe('13:32: used 3.0 GiB, peak (cgroup) no reading');
+    expect(readingSaid({ when: '13:32', end: 'latest', lines: lines.slice(0, 1), marks: ['OOM node', 'OOM node', 'stalled'] }))
+      .toBe('Latest, 13:32: used 3.0 GiB; OOM node; stalled');
+    expect(readingSaid({ when: '13:32', lines: [{ label: 'used', value: '3.0 GiB', highest: '6.0 GiB' }], marks: [] })).toBe('13:32: used 3.0 GiB, up to 6.0 GiB, its highest');
+    expect(readingSaid({ when: '13:32', lines: [{ label: 'used', value: '6.0 GiB', highest: '6.0 GiB' }], marks: [] })).toBe('13:32: used 6.0 GiB');
+    expect(readingSaid({ when: '13:32', end: 'earliest', lines: lines.slice(0, 1), marks: [] })).toBe('Earliest, 13:32: used 3.0 GiB');
   });
 });
 

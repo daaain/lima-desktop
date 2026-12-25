@@ -44,7 +44,7 @@
   </h2>
   {#if g && memory && live}
     <div class="drawn">
-      <Sketch band={band(history, 'mem_used')} ts={history?.ts} scale={g.memory.size} say={(v) => bytes(v)} of={`of ${bytes(g.memory.size)}`} hot={stalled == null && memory.hot} label="Memory" />
+      <Sketch band={band(history, 'mem_used')} ts={history?.ts} scale={g.memory.size} say={(v) => bytes(v)} of={`of ${bytes(g.memory.size)}`} hot={stalled == null && memory.hot} label="Memory" peakBeside />
       <Bar pct={memory.pct} hot={stalled == null && memory.hot} quiet={stalled != null} label={`${vm}'s memory: ${memory.figure} ${memory.of}, ${memory.pct.toFixed(0)} %`} />
     </div>
     <div class="said" class:stale={stalled != null}>

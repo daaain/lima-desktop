@@ -1,11 +1,21 @@
+<script module lang="ts">
+  // The moment the keyboard has stepped to (seconds, as uPlot has them), on the chart (`by`) the
+  // focus is on. Every chart on the page reads it, as they share one cursor: each puts its own back
+  // there when it's drawn again, by time, so new data coming in doesn't move it under who's reading.
+  // `at` is where that chart shows it: `x`, or the nearest measured once `x` has left the range.
+  let stepped: { x: number; at: number; by: object } | null = null;
+</script>
+
 <script lang="ts">
   import uPlot from 'uplot';
   import 'uplot/dist/uPlot.min.css';
-  import { onDestroy } from 'svelte';
+  import { onDestroy, untrack } from 'svelte';
   import type { Series } from './api';
   import { theme } from './theme.svelte';
-  import { intervalPhrase } from './almanac';
-  import { latestMeasured } from './chart';
+  import { chartName, chartSummary, intervalPhrase, momentSaid, momentWidth, readingSaid } from './almanac';
+  import { highestAt, latestMeasured, marksAt, measuredMoments, momentFor, nearestMoment } from './chart';
+  import type { Marker } from './oom';
+  import type { RangeKey } from './ranges';
 
   interface Line {
     key: string;
@@ -18,18 +28,28 @@
 
   let {
     title,
+    label = title ?? '',
+    whose,
+    over,
     data,
     lines,
     format,
+    say = format,
     ceiling,
     height = 160,
     markers = [],
   }: {
     /** Shown above the plot; leave out where the surrounding text names it. */
     title?: string;
+    /** What it measures ("Memory"), whose, and the range `data` is of: its name to a screen reader. */
+    label?: string;
+    whose: string;
+    over: RangeKey;
     data: Series | null;
     lines: Line[];
     format: (v: number) => string;
+    /** A value as a screen reader says it, where the axis' shorthand ("250 m") doesn't read out. */
+    say?: (v: number) => string;
     /** A horizontal reference line (e.g. the VM's allocation). */
     ceiling?: number;
     height?: number;
@@ -37,12 +57,15 @@
      * Moments to mark with a vertical line in --alert (e.g. OOM kills), and with an `until` a
      * stretch of time shaded from the line on (e.g. a VM stalled); unix ms.
      */
-    markers?: { ts: number; until?: number; label: string }[];
+    markers?: Marker[];
   } = $props();
 
   const SYNC_KEY = 'time';
+  const uid = $props.id();
+  const me = {}; // Who `stepped` is by: `host` is gone by the time this is taken away.
 
   let host: HTMLDivElement;
+  let legendHost: HTMLDivElement;
   let plot: uPlot | null = null;
   let width = $state(600);
 
@@ -105,15 +128,21 @@
 
   // The columns of measurements (not the allocation's line), as `shape` last laid them out.
   let measured: number[] = [];
+  // Each line drawn, and the columns of its averages, which are read out at a moment, and its highest.
+  let read: { label: string; col: number; max: number }[] = [];
 
   /** The newest moment with a measurement on any line: what the legend reads while nothing is hovered. */
   const latest = (u: uPlot) => latestMeasured(u.data, measured);
 
-  /** With the pointer off every chart, the legend shows the latest measurement, not dashes. */
+  /** With the pointer off every chart and the keyboard at no moment, the legend shows the latest
+   * measurement, not dashes. */
+  const rest = (u: uPlot) => { if (u.cursor.idx == null) u.setLegend({ idx: latest(u) ?? undefined }); };
   const latestPlugin: uPlot.Plugin = {
     hooks: {
-      ready: [(u) => u.setLegend({ idx: latest(u) ?? undefined })],
-      setCursor: [(u) => { if (u.cursor.idx == null) u.setLegend({ idx: latest(u) ?? undefined }); }],
+      // Drawn again (new data, another size), its scales are the new ones: the moment stepped to is elsewhere on them.
+      draw: [putBack],
+      ready: [rest],
+      setCursor: [rest],
     },
   };
 
@@ -128,6 +157,7 @@
     const series: uPlot.Series[] = [{ value: (_u, v) => (v == null ? '–' : when(v)) }];
     const bands: uPlot.Band[] = [];
     const measuredCols: number[] = [];
+    const readCols: typeof read = [];
     for (const line of lines) {
       const band = d.metrics[line.key];
       if (!band) continue;
@@ -137,6 +167,7 @@
       const base = cols.length;
       cols.push(band.max.map(scale), band.min.map(scale), band.avg.map(scale));
       measuredCols.push(base, base + 1, base + 2);
+      readCols.push({ label: line.label, col: base + 2, max: base });
       series.push(
         { label: `${line.label} max`, stroke: 'transparent', points: { show: false }, value: (_u, v) => (v == null ? '–' : format(v)) },
         { label: `${line.label} min`, stroke: 'transparent', points: { show: false }, value: (_u, v) => (v == null ? '–' : format(v)) },
@@ -148,26 +179,28 @@
       cols.push(xs.map(() => ceiling));
       series.push({ label: 'allocated', stroke: cssVar('--muted'), dash: [4, 4], width: 1, points: { show: false }, value: () => format(ceiling) });
     }
-    return { cols, series, bands, measuredCols, key: series.map((s) => s.label ?? '').join('|') };
+    return { cols, series, bands, measuredCols, readCols, key: series.map((s) => s.label ?? '').join('|') };
   }
 
   // What the plot was built with: new data of the same shape only replaces the columns.
   let builtKey = '';
 
   function build(d: Series) {
-    const { cols, series, bands, measuredCols, key } = shape(d);
+    const { cols, series, bands, measuredCols, readCols, key } = shape(d);
     builtKey = `${key}|${scheme}|${theme.choice}`;
     measured = measuredCols;
+    read = readCols;
     const axis = { stroke: cssVar('--muted'), grid: { stroke: cssVar('--grid'), width: 1 }, ticks: { stroke: cssVar('--grid') } };
     const opts: uPlot.Options = {
       width,
       height,
       series,
       bands,
-      legend: { show: true, live: true },
+      // Beside the plot, not in it: what's inside a slider (the plot, below) isn't read on its own.
+      legend: { show: true, live: true, mount: (_u, table) => legendHost.append(table) },
       // Every chart on screen shares one time axis: hovering one reads the same moment off them all
       // (matched by time, not position, so charts of different ranges still agree).
-      cursor: { drag: { x: false, y: false }, sync: { key: SYNC_KEY } },
+      cursor: { drag: { x: false, y: false }, sync: { key: SYNC_KEY }, bind: { mousemove: pointerMoved, mouseleave: pointerLeft } },
       scales: { y: { range: (_u, _min, max) => [0, Math.max(max * 1.1, ceiling ?? 0) || 1] } },
       axes: [axis, { ...axis, size: 84, values: (_u, vals) => vals.map((v) => format(v)) }],
       plugins: [markerPlugin, latestPlugin],
@@ -182,13 +215,139 @@
    * and forgetting it.
    */
   function update(d: Series) {
-    const { cols, measuredCols, key } = shape(d);
+    const { cols, measuredCols, readCols, key } = shape(d);
     if (!plot || `${key}|${scheme}|${theme.choice}` !== builtKey) return build(d);
     measured = measuredCols;
+    read = readCols;
     const { left, top } = plot.cursor;
     plot.setData(cols as uPlot.AlignedData);
+    if (stepped) return; // Put back by its time once drawn (latestPlugin).
     if (left != null && left >= 0 && top != null) plot.setCursor({ left, top });
     else plot.setLegend({ idx: latest(plot) ?? undefined });
+  }
+
+  // The plot is one Tab stop, stepped through as a slider is: a screen reader says a slider's new
+  // value at each key, and passes it the arrow keys, which a live region wouldn't have it do.
+
+  /** The cursor at `x`, its level line on the first line's value. */
+  function cursorAt(u: uPlot, x: number) {
+    const v = read.length ? u.data[read[0].col]?.[u.valToIdx(x)] : null;
+    return { left: u.valToPos(x, 'x'), top: v == null ? 0 : Math.max(0, u.valToPos(v, 'y')) };
+  }
+
+  /** Moves the cursor as a hover would, the page's other charts following: uPlot's third argument
+   * (publish to those it's synced with), which its types leave out. */
+  const point = (u: uPlot, to: { left: number; top: number }) =>
+    (u.setCursor as (to: { left: number; top: number }, fire: boolean, publish: boolean) => void)(to, true, true);
+
+  /** The cursor back on the moment stepped to. The chart the keyboard is on says where that is now,
+   * and tells the others when it has moved, as some may have been drawn before it. */
+  function putBack(u: uPlot) {
+    if (!stepped) return;
+    if (stepped.by !== me) return u.setCursor(cursorAt(u, stepped.at));
+    const moments = measuredMoments(u.data, measured);
+    const at = u.data[0][moments[nearestMoment(u.data[0], moments, stepped.x)]] ?? stepped.at;
+    if (at === stepped.at) return u.setCursor(cursorAt(u, at));
+    stepped.at = at;
+    point(u, cursorAt(u, at));
+  }
+
+  // The pointer moving takes over from the keyboard, on whichever chart it is. One that's still only
+  // has the page move under it (WebKit sends moves for that too), so the keyboard keeps its place.
+  const pointerMoved: uPlot.Cursor.MouseListenerFactory = (_u, target, handle) => (e) => {
+    if (e.target !== target) return null;
+    if (stepped && !e.movementX && !e.movementY) return null;
+    stepped = null;
+    return handle(e);
+  };
+  const pointerLeft: uPlot.Cursor.MouseListenerFactory = (_u, target, handle) => (e) => (e.target !== target || stepped ? null : handle(e));
+
+  // What a screen reader is told: only a key, the focus arriving or another range's data changes it,
+  // never a poll, or it would talk every second. Where the focus isn't, it holds no figure that would
+  // go stale.
+  const RESTING = { text: 'At the latest reading', now: 100, x: null as number | null };
+  const NOTHING = { ...RESTING, text: 'No readings' };
+  let said = $state.raw(RESTING);
+  let focused = $state(false);
+  const readable = $derived(!!data && lines.some((l) => data.metrics[l.key]?.avg.some((v) => v != null)));
+
+  // With the focus on it, the summary is kept while the chart is of the same thing, a refresh that
+  // failed included; one made with no readings, only until there are some.
+  const name = $derived(chartName({ label, whose, over }));
+  let summed = { of: '', text: '' };
+  const summary = $derived(
+    (focused && summed.of === name && (summed.text || !readable) ? summed : (summed = { of: name, text: chartSummary({ series: data, over, lines, say, ceiling, markers }) })).text,
+  );
+
+  // Not while there's nothing to step through; but the focus isn't dropped as a fetch fails under it.
+  const slider = $derived(!readable && !focused ? {} : {
+    role: 'slider', tabindex: 0, 'aria-label': name, 'aria-describedby': summary ? `${uid}-summary` : undefined,
+    'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': said.now, 'aria-valuetext': said.text,
+  });
+
+  function tell(u: uPlot, moments: number[], at: number) {
+    const xs = u.data[0];
+    const x = xs[moments[at]];
+    const last = moments.length - 1;
+    said = {
+      text: readingSaid({
+        when: momentSaid(x * 1000, momentWidth(xs as number[]) * 1000, over),
+        end: at === last ? 'latest' : at === 0 ? 'earliest' : undefined,
+        lines: read.map(({ label, col, max }) => {
+          const v = u.data[col][moments[at]];
+          const peak = highestAt(u.data[max]);
+          return { label, value: v == null ? null : say(v), highest: peak === moments[at] ? say(u.data[max][peak]!) : undefined };
+        }),
+        marks: marksAt(markers, xs, moments, at),
+      }),
+      now: last ? +((at / last) * 100).toFixed(2) : 100, // Finely, so that every step is a new value.
+      x,
+    };
+  }
+
+  function arrive() {
+    focused = true;
+    // The window came back to the front: the focus never left, nor the moment it's on.
+    if (stepped?.by !== me) tellAgain();
+  }
+
+  /** Says the moment it's at: the one stepped to, else the latest. */
+  function tellAgain() {
+    const moments = plot && readable ? measuredMoments(plot.data, measured) : [];
+    if (!plot || !moments.length) return void (said = NOTHING);
+    tell(plot, moments, stepped?.by === me ? nearestMoment(plot.data[0], moments, stepped.x) : moments.length - 1);
+  }
+
+  function step(e: KeyboardEvent) {
+    if (!plot || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    const xs = plot.data[0];
+    const moments = measuredMoments(plot.data, measured);
+    // From where it is, else the moment pointed at, else the one just said, though newer ones have come in since.
+    const from = stepped?.x ?? (plot.cursor.idx != null ? xs[plot.cursor.idx] : said.x);
+    const to = momentFor(e.key, from == null ? moments.length - 1 : nearestMoment(xs, moments, from), moments.length);
+    if (to == null) return;
+    e.preventDefault();
+    // The last plot is still there, but it may not be of what the chart is named for.
+    if (!readable) return void (said = NOTHING);
+    const x = xs[moments[to]];
+    stepped = { x, at: x, by: me };
+    point(plot, cursorAt(plot, x));
+    tell(plot, moments, to);
+  }
+
+  /** Lets go of the moment stepped to: every chart is back to its latest, as when the pointer leaves. */
+  function release() {
+    if (stepped?.by !== me) return;
+    stepped = null;
+    if (plot) point(plot, { left: -10, top: -10 });
+  }
+
+  function leave() {
+    // Another window in front: the focus is still here, and comes back.
+    if (document.activeElement === host) return;
+    focused = false;
+    said = RESTING;
+    release();
   }
 
   // uPlot paints a canvas with colours read once from CSS, so it has to be rebuilt when the OS
@@ -207,6 +366,15 @@
     if (data && host) update(data);
   });
 
+  // After the plot has it (above): another range landing under the focus, or failing to; or readings,
+  // where it has said there are none. Not a refresh failing: the next may not.
+  let toldOf = '';
+  $effect(() => {
+    const [another, back] = [name !== toldOf, readable]; // Both read each time, so that both are followed.
+    toldOf = name;
+    untrack(() => { if (focused && (another || (back && said === NOTHING))) tellAgain(); });
+  });
+
   $effect(() => {
     plot?.setSize({ width, height });
   });
@@ -216,14 +384,24 @@
     plot?.redraw(false);
   });
 
-  onDestroy(() => plot?.destroy());
+  // Taken away with the focus on it (another tab chosen), WebKit says nothing of it leaving.
+  onDestroy(() => {
+    release();
+    plot?.destroy();
+  });
 </script>
 
 <!-- How many moments are marked, and how long the data spans: drawn on the canvas, so said here
      too for anything reading the page. -->
 <section class="chart" data-markers={markers.length} data-span={data?.ts.length ? data.ts[data.ts.length - 1] - data.ts[0] : 0}>
   {#if title}<h3>{title}{#if data?.sampleSecs}<span class="res">{intervalPhrase(data.sampleSecs)}</span>{/if}</h3>{/if}
-  <div bind:this={host} bind:clientWidth={width}></div>
+  {#if summary}<p class="hidden" id="{uid}-summary">{summary}</p>{/if}
+  <!-- A press keeps the focus where it was, as it did before the plot could take it: a list would be
+       held still (heldOrder.ts) for as long as it stayed on a chart someone only clicked. -->
+  <div class="plot" bind:this={host} bind:clientWidth={width}
+    {...slider} onkeydown={step} onfocusin={arrive} onfocusout={leave} onmousedown={(e) => e.preventDefault()}></div>
+  <!-- uPlot's class for its text's look, which the legend had inside it. -->
+  <div class="uplot" bind:this={legendHost} style:width="{width}px"></div>
   {#if data && data.ts.length === 0}<p class="empty">No samples in this range.</p>{/if}
 </section>
 
@@ -232,6 +410,8 @@
   h3 { font-size: 0.85rem; font-weight: 600; margin: 0 0 0.25rem; display: flex; gap: 0.5rem; align-items: baseline; }
   .res { color: var(--muted); font-weight: 400; font-size: 0.75rem; }
   .empty { color: var(--muted); font-size: 0.8rem; margin: 0; }
+  .plot:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; /* clear of the legend right under it */ }
+  .hidden { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
   :global(.u-legend) { font-size: 0.72rem; color: var(--fg); font-variant-numeric: tabular-nums; }
   /* Each value keeps its width whether the cursor is on the plot or not, so hovering never
      re-wraps the legend and pushes the page about. */

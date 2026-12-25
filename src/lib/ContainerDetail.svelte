@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type ContainerLive, type Series } from './api';
-  import { bytes, cpuLabel } from './format';
+  import { bytes, cores, cpuLabel } from './format';
   import { visible } from './visible';
   import { band, ownLimit, selfMemory } from './almanac';
   import { inOrder } from './inOrder';
@@ -113,18 +113,18 @@
           </div>
         {/if}
         <div class="charts">
-          <Chart title="Memory" data={series} format={(v) => bytes(v)} ceiling={limit} markers={oomMarkers}
+          <Chart title="Memory" whose={name} over={seriesOver} data={series} format={(v) => bytes(v)} ceiling={limit} markers={oomMarkers}
             lines={[
               { key: 'mem', label: 'used', color: '--series-1' },
               // The bar's strongest part's colour: the CPU chart beside this one has the third series'.
               { key: 'mem_own', label: "processes' own", color: '--fg' },
               { key: 'mem_peak', label: 'peak (cgroup)', color: '--series-2' },
             ]} />
-          <Chart title="CPU" data={series} format={cpuLabel}
+          <Chart title="CPU" whose={name} over={seriesOver} data={series} format={cpuLabel} say={(v) => `${cores(v)} cores`}
             lines={[{ key: 'cpu_mc', label: 'cpu', color: '--series-3' }]} />
-          <Chart title="Network" data={series} format={(v) => `${bytes(v)}/s`}
+          <Chart title="Network" whose={name} over={seriesOver} data={series} format={(v) => `${bytes(v)}/s`}
             lines={[{ key: 'net_rx_bps', label: 'in', color: '--series-4' }, { key: 'net_tx_bps', label: 'out', color: '--series-1' }]} />
-          <Chart title="Block I/O" data={series} format={(v) => `${bytes(v)}/s`}
+          <Chart title="Block I/O" whose={name} over={seriesOver} data={series} format={(v) => `${bytes(v)}/s`}
             lines={[{ key: 'blk_r_bps', label: 'read', color: '--series-4' }, { key: 'blk_w_bps', label: 'write', color: '--series-2' }]} />
         </div>
       {/if}

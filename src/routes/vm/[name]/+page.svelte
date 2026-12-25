@@ -40,6 +40,8 @@
   // The VM the charts are of: another's never stand in, even for a moment after going to this one.
   let seriesFor = $state<string | null>(null);
   const seriesShown = $derived(seriesFor === name ? series : null);
+  // Its range: the last one's charts stay until the one just chosen's land.
+  let seriesOver = $state<RangeKey>(range.key);
   // Open container details, any number, each under its own line.
   let open = $state<string[]>([]);
   let actionError = $state<string | null>(null);
@@ -68,11 +70,11 @@
     const current = () => asked.vm === name && asked.over === range.key;
     seriesInOrder(api.series(entity, from, to)).then(
       (s) => {
-        if (current()) (series = s), (seriesFor = asked.vm);
+        if (current()) (series = s), (seriesFor = asked.vm), (seriesOver = asked.over);
       },
       // Failed for what's on screen: no charts, rather than another range's beside this one's figures.
       () => {
-        if (current()) (series = null), (seriesFor = asked.vm);
+        if (current()) (series = null), (seriesFor = asked.vm), (seriesOver = asked.over);
       },
     );
   });
@@ -239,7 +241,7 @@
   {#if vm.probeError}<p class="error">metrics: {vm.probeError}</p>{/if}
   {#if vm.podmanError}<p class="error">podman: {vm.podmanError}</p>{/if}
 
-  <Sizing inst={i} entity={vm.entity} latest={l} {from} {to} over={range.key} series={seriesShown} markers={memoryMarkers} memoryParts={memoryParts} cpuParts={cpuParts}
+  <Sizing inst={i} entity={vm.entity} latest={l} {from} {to} over={range.key} series={seriesShown} {seriesOver} markers={memoryMarkers} memoryParts={memoryParts} cpuParts={cpuParts}
     oomEvents={eventsShown === undefined ? undefined : eventsShown && eventsShown.oom} stalls={eventsShown === undefined ? undefined : eventsShown && eventsShown.stalls}
     eventsFor={eventsShown === undefined ? null : { vm: name, over: range.key }} bind:hints />
 

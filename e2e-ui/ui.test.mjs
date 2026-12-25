@@ -907,7 +907,7 @@ test("Each VM's containers are split by compose project, each project's heading 
   assert.equal(await project.locator('.bar .own').count(), 1);
   assert.ok(await project.getByRole('img', { name: /^CPU .+ of the VM's 8 cores$/ }).isVisible());
   // Above them, the project over the range: its containers' histories added up, with its peak.
-  await project.getByRole('img', { name: /this project's part of its VM's memory in use$/ }).waitFor();
+  await project.getByRole('img', { name: /^Memory, the last 24 h: this project [\d.]+ GiB on average, of the VM's 48\.0 GiB$/ }).waitFor();
   assert.match(await project.innerText(), /peak .+ in (the last )?\d/);
   // What is in no project comes first, under no heading: the VM's own.
   const first = await atlas.locator('.line, .project').first().innerText();
@@ -2185,6 +2185,305 @@ test("Hovering one chart reads the same moment off every chart on the page", asy
   const count = await charts.count();
   assert.ok(count >= 4, `${count} charts`);
   for (let n = 1; n < count; n++) assert.equal(await time(n).textContent(), read, `chart ${n} reads the same moment`);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test('A full chart is one Tab stop, stepped through by keyboard as a hover reads it, every chart on the page following', async () => {
+  const { page, errors, close } = await open('/vm/harbor', { height: 1600, init: () => localStorage.setItem('range', '6h') });
+  const sliders = page.getByRole('slider');
+  await sliders.nth(3).waitFor();
+  assert.deepEqual(
+    await sliders.evaluateAll((els) => els.map((el) => el.getAttribute('aria-label'))),
+    ['Memory', 'CPU', 'Pressure', 'Disk'].map((what) => `${what} chart, harbor, the last 6 h`),
+  );
+  const charts = page.locator('.chart');
+  const time = (n) => charts.nth(n).locator('.u-legend .u-series').first().locator('.u-value').textContent();
+  const said = () => sliders.first().getAttribute('aria-valuetext');
+  const latest = await time(0);
+  // Before any stepping, a sentence a line: its latest, average and highest, and what's marked.
+  const memory = sliders.first();
+  const summary = await memory.evaluate((el) => document.getElementById(el.getAttribute('aria-describedby')).textContent);
+  assert.match(
+    summary,
+    /^used in the guest: latest [\d.]+ GiB, [\d.]+ GiB on average, 7\.4 GiB at its highest \(12:\d\d:\d\d\)\. RAM on your computer: latest [\d.]+ GiB, [\d.]+ GiB on average, [\d.]+ GiB at its highest \(\d\d:\d\d:\d\d\)\. allocated: 8\.0 GiB\. 2 marked on it, the latest stalled \(12:30:00\)\.$/,
+  );
+  // One Tab stop each (some have a button between them), a ring round the one it's on, and arriving says the latest.
+  await tabTo(page, memory);
+  await page.keyboard.press(TAB);
+  assert.equal(await charts.first().evaluate((el) => el.contains(document.activeElement)), false, 'nothing else in it is a Tab stop');
+  await tabTo(page, sliders.nth(1));
+  await tabTo(page, memory);
+  assert.deepEqual(await memory.evaluate((el) => [el === document.activeElement, getComputedStyle(el).outlineStyle]), [true, 'solid']);
+  assert.match(await said(), /^Latest, 14:\d\d:\d\d: used in the guest [\d.]+ GiB, RAM on your computer [\d.]+ GiB$/);
+  assert.equal(await time(0), latest);
+  // A step back reads the moment before, in the legend, on every chart and in words alike.
+  await page.keyboard.press('ArrowLeft');
+  const before = await time(0);
+  assert.notEqual(before, latest);
+  for (let n = 1; n < 4; n++) assert.equal(await time(n), before, `chart ${n} reads the same moment`);
+  const [, at, used] = (await said()).match(/^(\d\d:\d\d:\d\d): used in the guest ([\d.]+ GiB), /);
+  assert.ok(before.endsWith(at), `${before} is said as ${at}`);
+  assert.equal(await charts.first().locator('.u-legend .u-series').nth(3).locator('.u-value').textContent(), used);
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await time(0), latest);
+  await page.keyboard.press('Home');
+  assert.match(await said(), /^Earliest, 08:3\d:\d\d: /);
+  assert.equal(await memory.getAttribute('aria-valuenow'), '0');
+  await page.keyboard.press('PageUp');
+  assert.match(await said(), /^09:0\d:\d\d: /);
+  await page.keyboard.press('End');
+  assert.match(await said(), /^Latest, 14:/);
+  // The 17 min of its stall, with nothing measured, are one step, from the reading before it, which says so.
+  await page.keyboard.press('PageDown');
+  await page.keyboard.press('PageDown');
+  await page.keyboard.press('PageDown');
+  let after = '';
+  for (let i = 0; i < 120 && !/; stalled$/.test(await said()); i++) {
+    after = await said();
+    await page.keyboard.press('ArrowLeft');
+  }
+  assert.match(await said(), /^12:(29|30):\d\d: used in the guest 7\.\d GiB, .*; stalled$/);
+  assert.match(after, /^12:4[78]:\d\d: used in the guest [\d.]+ GiB/);
+  // The up and down arrows, and a key with a modifier, are the page's and the app's.
+  const kept = await said();
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Alt+ArrowLeft');
+  assert.equal(await said(), kept);
+  // Leaving puts every chart back to its latest, as the pointer leaving does.
+  await page.keyboard.press('Tab');
+  for (let n = 0; n < 4; n++) assert.equal(await time(n), latest, `chart ${n} is back to its latest`);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("A line's highest, which the summary names a moment for, is said at that moment beside its average", async () => {
+  const { page, errors, close } = await open('/vm/harbor', { height: 1600, init: () => localStorage.setItem('range', '24h') });
+  const cpu = page.getByRole('slider', { name: /^CPU chart/ });
+  await cpu.waitFor();
+  const summary = await cpu.evaluate((el) => document.getElementById(el.getAttribute('aria-describedby')).textContent);
+  const [, highest, when] = summary.match(/^guest: latest .*?, ([\d.]+ cores) at its highest \((\d\d:\d\d)\)/);
+  await cpu.focus();
+  await page.keyboard.press('Home');
+  const found = [];
+  for (let i = 0, said = ''; i < 1000 && !said.startsWith('Latest'); i++) {
+    said = await cpu.getAttribute('aria-valuetext');
+    const [, at, peak] = said.match(/(\d\d:\d\d): guest [\d.]+ cores(?:, up to ([\d.]+ cores), its highest)?/);
+    if (peak) found.push([at, peak]);
+    await page.keyboard.press('ArrowRight');
+  }
+  assert.deepEqual(found, [[when, highest]]);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test('A moment stepped to on a chart stays put as new data comes in, and nothing is said until the next key', async () => {
+  const { page, errors, close } = await open('/vm/harbor', { height: 1600, init: () => localStorage.setItem('range', '15m') });
+  const memory = page.getByRole('slider').first();
+  await memory.waitFor();
+  const charts = page.locator('.chart');
+  const legend = (n) => charts.nth(n).locator('.u-legend .u-series').first().locator('.u-value').textContent();
+  const seconds = (text) => text.match(/(\d\d):(\d\d):(\d\d)/).slice(1).reduce((s, n) => s * 60 + Number(n), 0);
+  const latest = seconds(await legend(0));
+  /** The clock `minutes` past the start, and the charts drawn anew. */
+  const later = async (minutes) => {
+    await page.evaluate(() => (window.__drawn = 0));
+    await page.evaluate(() => (window.__fakeSeries = (_args, answer) => (window.__drawn++, answer)));
+    await page.clock.setFixedTime(new Date(NOW.getTime() + minutes * 60_000));
+    await page.waitForFunction(() => window.__drawn > 2, null, { timeout: 10_000 });
+  };
+  // What a screen reader hears of: any change to the chart's own attributes, or to what describes it.
+  await memory.focus();
+  await page.evaluate(() => {
+    const el = document.activeElement;
+    window.__changes = [];
+    const seen = new MutationObserver((ms) => ms.forEach((m) => window.__changes.push(m.attributeName ?? 'text')));
+    seen.observe(el, { attributes: true, attributeFilter: [...el.attributes].map((a) => a.name) });
+    seen.observe(document.getElementById(el.getAttribute('aria-describedby')), { characterData: true, childList: true, subtree: true });
+  });
+  // At the latest, the legend goes on with the time, unsaid.
+  await later(1);
+  assert.ok(seconds(await legend(0)) >= latest + 55, 'the legend shows the newest reading');
+  assert.deepEqual(await page.evaluate(() => window.__changes), []);
+  // The next key goes on from what was said, not from what has come in since.
+  await page.keyboard.press('ArrowLeft');
+  const stepped = seconds(await memory.getAttribute('aria-valuetext'));
+  assert.ok(stepped < latest && stepped >= latest - 5, `${stepped} is just before ${latest}`);
+  const line = () => charts.first().locator('.u-cursor-x').evaluate((el) => el.getBoundingClientRect().left);
+  const was = await line();
+  await page.evaluate(() => (window.__changes = []));
+  await later(4);
+  for (const n of [0, 3]) assert.ok(Math.abs(seconds(await legend(n)) - stepped) <= 2, `chart ${n} still reads that moment`);
+  assert.ok((await line()) < was - 50, 'which has moved left as time went on');
+  assert.deepEqual(await page.evaluate(() => window.__changes), []);
+  await page.keyboard.press('ArrowRight');
+  assert.ok(Math.abs(seconds(await memory.getAttribute('aria-valuetext')) - stepped) <= 4);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("A chart's moment gone from the range moves on to the earliest left, on every chart alike", async () => {
+  const { page, errors, close } = await open('/vm/harbor', { height: 1600, init: () => localStorage.setItem('range', '15m') });
+  const memory = page.getByRole('slider').first();
+  await memory.waitFor();
+  const time = (n) => page.locator('.chart').nth(n).locator('.u-legend .u-series').first().locator('.u-value').textContent();
+  const latest = await time(0);
+  await memory.focus();
+  await page.keyboard.press('Home');
+  const earliest = await time(0);
+  for (const minutes of [2, 4]) {
+    await page.evaluate(() => ((window.__drawn = 0), (window.__fakeSeries = (_args, answer) => (window.__drawn++, answer))));
+    await page.clock.setFixedTime(new Date(NOW.getTime() + minutes * 60_000));
+    await page.waitForFunction(() => window.__drawn > 2, null, { timeout: 10_000 });
+    const now = await time(0);
+    assert.ok(now > earliest && now < latest, `${now} is on from ${earliest}`);
+    for (let n = 1; n < 4; n++) assert.equal(await time(n), now, `chart ${n} reads the same moment`);
+  }
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("A range chosen just before the focus comes to a chart is said once it's in, and nothing of the last one if it fails", async () => {
+  const { page, errors, close } = await open('/vm/harbor', { height: 1600, init: () => localStorage.setItem('range', '24h') });
+  const memory = page.getByRole('slider').first();
+  await memory.waitFor();
+  const read = () => memory.evaluate((el) => ({
+    name: el.getAttribute('aria-label'), said: el.getAttribute('aria-valuetext'),
+    summary: document.getElementById(el.getAttribute('aria-describedby') ?? '')?.textContent ?? '',
+  }));
+  const day = (await read()).summary;
+  assert.match(day, /2 marked on it/);
+  const choose = async (range, answer) => {
+    await page.evaluate((answer) => {
+      window.__fakeSeries = (_args, real) => new Promise((yes, no) => (window.__land = () => (answer ? yes(real) : no(new Error('no'))), (window.__lands ??= []).push(window.__land)));
+    }, answer);
+    await page.getByRole('group', { name: 'Time range' }).getByRole('button', { name: range, exact: true }).click();
+    await page.waitForFunction(() => window.__lands?.length);
+    await memory.focus();
+    await page.keyboard.press('Home');
+    await page.evaluate(() => (window.__lands.forEach((land) => land()), (window.__lands = null)));
+  };
+  await choose('1 h', true);
+  await page.waitForFunction(() => /the last hour$/.test(document.activeElement.getAttribute('aria-label')));
+  const hour = await read();
+  assert.notEqual(hour.summary, day);
+  assert.doesNotMatch(hour.summary, /marked on it/);
+  assert.match(hour.said, /^Earliest, 13:3\d:\d\d: used in the guest /);
+  // One that fails: the focus is kept, with nothing to read or to step through.
+  await choose('6 h', false);
+  await page.waitForFunction(() => /the last 6 h$/.test(document.activeElement.getAttribute('aria-label')));
+  assert.deepEqual(await read(), { name: 'Memory chart, harbor, the last 6 h', said: 'No readings', summary: '' });
+  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Home');
+  assert.equal((await read()).said, 'No readings');
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test('A refresh that fails under the keyboard says nothing by itself; a key then says there are no readings, until there are', async () => {
+  const { page, errors, close } = await open('/vm/harbor', { height: 1600, init: () => localStorage.setItem('range', '15m') });
+  const memory = page.getByRole('slider').first();
+  await memory.waitFor();
+  await memory.focus();
+  await page.keyboard.press('ArrowLeft');
+  const read = () => memory.evaluate((el) => [el.getAttribute('aria-valuetext'), document.getElementById(el.getAttribute('aria-describedby') ?? '')?.textContent]);
+  const was = await read();
+  let minutes = 0;
+  /** The charts fetched again, a little later, with an answer or none. */
+  const refresh = async (fails) => {
+    await page.evaluate((fails) => {
+      window.__asked = 0;
+      window.__fakeSeries = (_args, answer) => { window.__asked++; if (fails) throw new Error('no'); return answer; };
+    }, fails);
+    await page.clock.setFixedTime(new Date(NOW.getTime() + ++minutes * 60_000));
+    await page.waitForFunction(() => window.__asked > 2, null, { timeout: 10_000 });
+  };
+  await page.evaluate(() => {
+    window.__said = [];
+    new MutationObserver(() => window.__said.push(document.activeElement.getAttribute('aria-valuetext'))).observe(document.activeElement, { attributeFilter: ['aria-valuetext', 'aria-valuenow'] });
+  });
+  await refresh(true);
+  await refresh(false);
+  assert.deepEqual(await page.evaluate(() => window.__said), []);
+  assert.deepEqual(await read(), was);
+  await refresh(true);
+  await page.keyboard.press('ArrowLeft');
+  assert.equal((await read())[0], 'No readings');
+  await refresh(false);
+  await page.waitForFunction(() => /used in the guest [\d.]+ GiB/.test(document.activeElement.getAttribute('aria-valuetext')));
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("A pointer on a chart doesn't take the focus, and moving it takes over from the keyboard", async () => {
+  const { page, errors, close } = await open('/vm/harbor', { height: 1600, init: () => localStorage.setItem('range', '24h') });
+  const charts = page.locator('.chart');
+  const memory = page.getByRole('slider').first();
+  await memory.waitFor();
+  const time = () => charts.first().locator('.u-legend .u-series').first().locator('.u-value').textContent();
+  const latest = await time();
+  const over = await charts.nth(1).locator('.u-over').boundingBox();
+  await page.mouse.click(over.x + over.width * 0.6, over.y + over.height / 2);
+  assert.equal(await page.evaluate(() => document.activeElement === document.body), true, 'a click leaves the focus alone');
+  const pointed = await time();
+  assert.notEqual(pointed, latest);
+  // The keyboard goes on from what's pointed at…
+  await memory.focus();
+  await page.keyboard.press('ArrowLeft');
+  const stepped = await time();
+  assert.notEqual(stepped, pointed);
+  assert.notEqual(stepped, latest);
+  // (kept as the charts are drawn afresh in the other theme, at a range no new data comes in for)
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.waitForTimeout(300);
+  assert.equal(await time(), stepped);
+  // …and the pointer, moved again, has it back; leaving, the latest shows.
+  await page.mouse.move(over.x + over.width * 0.3, over.y + over.height / 2);
+  assert.notEqual(await time(), stepped);
+  await page.mouse.move(2, 2);
+  assert.equal(await time(), latest);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("A chart that goes away with the keyboard on it lets go of the page's other charts", async () => {
+  const { page, errors, close } = await open('/vm/harbor', { height: 1600, init: () => localStorage.setItem('range', '24h') });
+  await page.getByRole('slider').nth(3).waitFor();
+  const time = () => page.locator('.chart').first().locator('.u-legend .u-series').first().locator('.u-value').textContent();
+  const latest = await time();
+  await page.locator('.line', { has: page.locator('.name', { hasText: /^app/ }) }).first().click();
+  const memory = page.locator('section.detail').getByRole('slider', { name: 'Memory chart, harbor-app-1, the last 24 h' });
+  await memory.focus();
+  await page.keyboard.press('PageDown');
+  assert.notEqual(await time(), latest);
+  // Another tab is chosen without the focus being moved first: WebKit says nothing of it leaving.
+  await page.locator('section.detail').getByRole('tab', { name: 'logs' }).evaluate((el) => el.click());
+  await memory.waitFor({ state: 'detached' });
+  assert.equal(await time(), latest);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test('The small charts say their range in figures, not again what is beside them, and are no Tab stops', async () => {
+  const { page, errors, close } = await open('/containers', { height: 1400, init: () => localStorage.setItem('range', '24h') });
+  const labels = (selector) => page.locator(selector).evaluateAll((els) => els.map((el) => el.getAttribute('aria-label')));
+  const line = page.locator('.line', { has: page.locator('.name', { hasText: /^frontend/ }) }).first();
+  await line.locator('.sketch:not(.empty)').waitFor();
+  await line.locator('.share:not(.empty)').waitFor();
+  assert.match((await labels('.line .share'))[0], /^Memory, the last 24 h: this container [\d.]+ [MG]iB on average, of the VM's [\d.]+ GiB$/);
+  assert.match((await labels('.project .share'))[0], /^Memory, the last 24 h: this project [\d.]+ [MG]iB on average, of the VM's [\d.]+ GiB$/);
+  assert.match(await line.locator('.sketch').getAttribute('aria-label'), /^CPU, the last 24 h: [\d.]+ on average, [\d.]+ at its highest, of 8 cores$/);
+  // A VM's heading says its memory's peak in words beside the chart, and not its CPU's.
+  const head = page.locator('.vm-head').first();
+  assert.match(await head.innerText(), /peak [\d.]+ GiB in 24 h/);
+  assert.match(await head.locator('.sketch').first().getAttribute('aria-label'), /^Memory, the last 24 h: [\d.]+ GiB on average, of [\d.]+ GiB$/);
+  assert.match(await head.locator('.sketch').nth(1).getAttribute('aria-label'), /^CPU, the last 24 h: [\d.]+ on average, [\d.]+ at its highest, of \d+ cores$/);
+  assert.equal(await page.locator('.sketch[tabindex], .share[tabindex], .sketch [tabindex], .share [tabindex]').count(), 0);
+  await page.goto(`${base}/`);
+  await page.locator('article .sketch:not(.empty)').nth(2).waitFor();
+  const [memory, , disk] = await labels('article .sketch');
+  assert.match(memory, /^Memory, the last 24 h: [\d.]+ GiB on average, [\d.]+ GiB at its highest, of [\d.]+ GiB$/);
+  assert.match(disk, /^Disk, the last 24 h: [\d.]+ GiB on average(, [\d.]+ GiB| and) at its highest, of [\d.]+ GiB$/);
   assert.deepEqual(errors, []);
   await close();
 });
