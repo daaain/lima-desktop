@@ -27,6 +27,7 @@
   import { sortBy } from '$lib/order';
   import { Ordering } from '$lib/ordering.svelte';
   import { glide, unfold } from '$lib/motion';
+  import { keepPlace } from '$lib/keepPlace';
   import { closeOnEscape, detailId } from '$lib/opener';
   import { textTip } from '$lib/textTip';
 
@@ -200,7 +201,7 @@
     <span></span>
   </div>
   <div class="narrow-order"><OrderPicker columns={ITEM_COLUMNS} {ordering} /></div>
-  <div class="lines items">
+  <div class="lines items" use:keepPlace>
     {#each groups as g (g.vm)}
       {@const listed = listsLines({ folded: vmFolds.images.has(g.vm), searching: query.trim() !== '' || vmFilter != null })}
       <section animate:glide>
@@ -223,7 +224,7 @@
               {@const key = `${row.vm}/${row.reference}`}
               {@const detail = detailId(`${row.vm}/${lineKeys[i]}`)}
               <!-- svelte-ignore a11y_no_static_element_interactions -->
-              <div animate:glide onkeydown={(e) => open[key] && closeOnEscape(e, detail, () => toggle(key))}>
+              <div data-line animate:glide onkeydown={(e) => open[key] && closeOnEscape(e, detail, () => toggle(key))}>
                 <ItemLine selected={!!open[key]} controls={detail} onselect={() => toggle(key)} title={row.tagged ? visible(row.name) : `untagged image ${row.id}`}
                   second={`${shortId(row.id)} · ${row.created ? `built ${age(row.created)}` : 'no build date'}`}
                   secondTitle={row.created ? `Built ${new Date(row.created * 1000).toLocaleString('en-GB')}` : "The image doesn't record when it was built"}

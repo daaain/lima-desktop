@@ -2968,6 +2968,134 @@ test('Escape in an open detail or on its line closes it, focus back on its line,
   await close();
 });
 
+// From here on images, volumes and containers a test puts in `__gone` (a tag, a name) are listed no more, once
+// a Remove is pressed and `__land()` called, and what was asked to go is confirmed.
+function removals() {
+  window.confirm = () => true;
+  window.__gone = new Set();
+  const landed = new Promise((r) => { window.__land = r; });
+  const left = (list, name) => list.filter((x) => !window.__gone.has(name(x)));
+  let removed = false;
+  window.__fakeAnswer = async (cmd, args, answer) => {
+    if (cmd === 'image_remove' || cmd === 'volume_remove' || cmd === 'container_action') removed = true;
+    else if (removed && (cmd === 'images' || cmd === 'volumes')) {
+      await landed;
+      return left(answer, (x) => x.name ?? x.tags[0]);
+    } else if (removed && cmd === 'snapshot') {
+      await landed;
+      return { ...answer, vms: answer.vms.map((v) => ({ ...v, containers: left(v.containers, (c) => c.name) })) };
+    }
+    return answer;
+  };
+}
+// The lines whose name has `name` in it.
+const lineOf = (page, name) => page.locator('.line', { has: page.locator('.name', { hasText: name }) });
+// The names of the lines under `vm`, in order.
+const namesUnder = (page, vm) =>
+  page.locator('.lines section', { has: page.locator('h2 a', { hasText: vm }) }).locator('.line .name').allInnerTexts();
+
+test("Removing an image, a volume or a container puts focus on the next line, else the one before, else the VM's fold", async () => {
+  const removing = async (path, name, gone, comesTo) => {
+    const { page, errors, close } = await open(path, { init: removals });
+    await lineOf(page, name).first().waitFor();
+    if (/images|volumes/.test(path)) await page.getByRole('button', { name: 'Measure again' }).waitFor();
+    await still(page);
+    await page.evaluate((gone) => gone.forEach((g) => window.__gone.add(g)), gone);
+    await lineOf(page, name).getByRole('button', { name: /^Remove / }).focus();
+    await page.keyboard.press('Enter');
+    await page.waitForTimeout(200);
+    await page.evaluate(() => window.__land());
+    await lineOf(page, name).waitFor({ state: 'detached' });
+    // Where it went, by its line's name, or the control's own.
+    const at = () => page.evaluate(() => document.activeElement.closest('.line') && document.activeElement.matches('.who')
+      ? document.activeElement.querySelector('.name').textContent : document.activeElement === document.body ? 'BODY' : document.activeElement.getAttribute('aria-label') ?? document.activeElement.textContent);
+    assert.equal(await at(), comesTo, `${path}, ${name}`);
+    // And there it stays as the VM is measured again.
+    await page.waitForTimeout(800);
+    assert.equal(await at(), comesTo, `${path}, ${name}, a while later`);
+    assert.deepEqual(errors, []);
+    await close();
+  };
+  const listed = async (path, vm) => {
+    const { page, close } = await open(path);
+    await page.locator('.line').first().waitFor();
+    if (path !== '/containers') await page.getByRole('button', { name: 'Measure again' }).waitFor();
+    await still(page);
+    const names = await namesUnder(page, vm);
+    await close();
+    return names;
+  };
+  const volumes = await listed('/volumes', 'quill');
+  assert.equal(volumes[0], 'quill_target');
+  await removing('/volumes', 'quill_target', ['quill_target'], volumes[1]);
+  // The last one: the one before it, here the only other, as the unused anonymous one goes with it.
+  await removing('/volumes', volumes[1], [volumes[1], 'quill_cargo'], 'quill_target');
+  await removing('/volumes', 'quill_target', volumes, "Fold quill's volumes away");
+  const images = await listed('/images', 'atlas');
+  const tagged = images.indexOf('localhost/atlas_ledger:2026-10-28');
+  assert.ok(tagged >= 0);
+  await removing('/images', 'atlas_ledger:2026-10-28', ['localhost/atlas_ledger:2026-10-28'], images[tagged + 1]);
+  const containers = await listed('/containers', 'atlas');
+  const devbox = containers.indexOf('atlas-devbox');
+  assert.ok(devbox >= 0);
+  await removing('/containers', 'atlas-devbox', ['atlas-devbox'], containers[devbox + 1] ?? containers[devbox - 1]);
+  // On a VM's page the list goes with its last line, and the button by its heading stays.
+  await removing('/vm/quill', 'wasm-build', ['quill-devbox', 'wasm-build'], 'Disk usage');
+});
+
+test('A line gone or moved takes no focus from where the keyboard has gone since, and one that only moved keeps it', async () => {
+  const { page, errors, close } = await open('/volumes', { init: removals });
+  await volumesMeasured(page);
+  const remove = lineOf(page, 'quill_target').getByRole('button', { name: 'Remove quill_target' });
+  await page.evaluate(() => window.__gone.add('quill_target'));
+  await remove.focus();
+  await page.keyboard.press('Enter');
+  const search = page.getByRole('searchbox', { name: 'Search volumes' });
+  await search.focus();
+  await page.evaluate(() => window.__land());
+  await lineOf(page, 'quill_target').waitFor({ state: 'detached' });
+  await page.waitForTimeout(200);
+  assert.equal(await focused(page), 'Search volumes');
+  // Nor is one put down picked up again.
+  await lineOf(page, 'quill_cargo').locator('button.who').focus();
+  await page.evaluate(() => { document.activeElement.blur(); window.__gone.add('quill_cargo'); });
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await lineOf(page, 'quill_cargo').waitFor({ state: 'detached' });
+  await page.waitForTimeout(200);
+  assert.equal(await lineOf(page, '').evaluateAll((ls) => ls.some((l) => l.contains(document.activeElement))), false);
+  // A measurement that puts the focus's own line elsewhere leaves the focus on it.
+  await lineOf(page, 'atlas_cache').locator('button.who').focus();
+  const at = async () => (await namesUnder(page, 'atlas')).indexOf('atlas_cache');
+  const before = await at();
+  await page.evaluate(() => {
+    const was = window.__fakeAnswer;
+    window.__fakeAnswer = async (cmd, args, answer) => {
+      const a = await was(cmd, args, answer);
+      return cmd !== 'system_df' ? a : { ...a, Volumes: a.Volumes.map((v) => (v.VolumeName === 'atlas_cache' ? { ...v, Links: 0, Size: v.Size * 100 } : v)) };
+    };
+    [...document.querySelectorAll('.toolbar button')].find((b) => /^Measure again/.test(b.textContent.trim())).click();
+  });
+  for (const until = Date.now() + 3000; (await at()) === before && Date.now() < until; ) await page.waitForTimeout(50);
+  assert.notEqual(await at(), before, 'it moved');
+  assert.ok(await lineOf(page, 'atlas_cache').locator('button.who').evaluate((el) => el === document.activeElement), 'focus stays on the line that moved');
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("A filter that takes the focus's line away as it changes puts focus on the next", async () => {
+  // Only the running, and one stops under the keyboard.
+  const { page, errors, close } = await open('/containers?running=1');
+  await page.getByRole('button', { name: 'Stop atlas-graph-api-1', exact: true }).focus();
+  const names = await namesUnder(page, 'atlas');
+  const next = names[names.findIndex((n) => n.startsWith('graph-api')) + 1];
+  await changeSnapshot(page, 'atlas', ['atlas-graph-api-1', 'exited']);
+  await lineOf(page, /^graph-api/).waitFor({ state: 'detached' });
+  await page.waitForTimeout(100);
+  assert.equal(await page.evaluate(() => document.activeElement.closest('button.who')?.querySelector('.name').textContent), next);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
 test('The first Tab stop skips the masthead, on every page of the main window and not in the popover', async () => {
   const { page, errors, close } = await open('/containers');
   await page.locator('.line').first().waitFor();
