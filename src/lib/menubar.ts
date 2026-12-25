@@ -200,6 +200,21 @@ export function chartLabel(tab: Tab, over: AnyRangeKey, wired = false): string {
   return `Each VM's ${what} stacked over ${theLast(over)}, ${above}, up to the whole computer`;
 }
 
+/** A band of the chart, as `lit` has it: a VM's by its name after "vm:", as a VM could be called "wired". */
+export const vmBand = (name: string) => `vm:${name}`;
+
+/**
+ * The chart's bands for the arrow keys, and what a screen reader says of each: in the legend's order,
+ * which is the stack's from the bottom.
+ */
+export function bandOptions(tab: Tab, ls: readonly Layer[], s: Shares | null, wired: boolean): { key: string; said: string }[] {
+  return [
+    ...ls.map((l) => ({ key: vmBand(l.name), said: `${l.name}: ${layerFigure(tab, l)}` })),
+    ...(wired ? [{ key: 'wired', said: `${WIRED.name} (${WIRED.aside}): ${amount(tab, s?.wired)}` }] : []),
+    { key: 'rest', said: `everything else: ${amount(tab, s?.rest)}` },
+  ];
+}
+
 /** The footer: "Recording every 1 s". */
 export const recordingPhrase = (intervalSecs: number | undefined) => `Recording every ${intervalSecs ?? 1} s`;
 

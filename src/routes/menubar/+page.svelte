@@ -6,17 +6,18 @@
   // once, at ?tab=mem|cpu|disk, and from then on hides it and shows it again under the item clicked,
   // saying which tab with an event, so the page isn't loaded again. While the window is hidden it
   // fetches nothing; shown again, it fetches at once.
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { listen } from '@tauri-apps/api/event';
   import { page } from '$app/state';
   import { distinctKeys } from '$lib/keys';
   import { api, type Snapshot, type Stack, type Theme, type TopApps, type Warn } from '$lib/api';
+  import { ArrowStop } from '$lib/arrowStop.svelte';
   import { inOrder } from '$lib/inOrder';
   import { onTabKey } from '$lib/tabKeys';
   import {
-    agoLabel, allocatedAside, allocatedTip, amount, appTip, APPS_PENDING, chartLabel, containersByVm, containerTip, insideAside, insideTip, layerAside, layerFigure, layers, listsTop, ofSentence,
+    agoLabel, allocatedAside, allocatedTip, amount, appTip, APPS_PENDING, bandOptions, chartLabel, containersByVm, containerTip, insideAside, insideTip, layerAside, layerFigure, layers, listsTop, ofSentence,
     parseTab, parseTabRange, percentFigure, rangeLabel, recordingPhrase, reportedFigure, reportedTip, shares, sizeTip, stackChart, stackRefreshMs, stalledTip, topApps,
-    topContainers, SHADES, STACK_POINTS, TAB_RANGES, TABS, TOP_N, WIRED, type Tab,
+    topContainers, SHADES, STACK_POINTS, TAB_RANGES, TABS, TOP_N, vmBand, WIRED, type Tab,
   } from '$lib/menubar';
   import { followsLive, rangeMs, type AnyRangeKey } from '$lib/ranges';
   import { theme } from '$lib/theme.svelte';
@@ -157,11 +158,22 @@
   const appsFailed = $derived(appsError?.tab === tab ? appsError.message : null);
   const containersUnder = $derived(containersByVm(topContainers(snapshot, tab)));
 
-  // What's pointed at, in the chart or the legend, is drawn forward in both: a VM ("vm:" and its
-  // name, as a VM could be called "wired"), wired memory or everything else.
-  let lit = $state<string | null>(null);
-  const vmLit = (name: string) => `vm:${name}`;
-  const point = (e: PointerEvent) => (lit = (e.target as Element).closest('[data-lit]')?.getAttribute('data-lit') ?? null);
+  // What's pointed at, in the chart or the legend, is drawn forward in both: a VM (`vmBand`), wired
+  // memory or everything else. By the pointer, else by the arrow keys on the chart, which go down the
+  // legend: that's where the names are read, the largest first, and up the stack from the bottom.
+  let pointed = $state<string | null>(null);
+  const bands = $derived(chart ? bandOptions(tab, stacked, now, chart.wired != null) : []);
+  const arrows = new ArrowStop(() => chartLabel(tab, range, chart?.wired != null), () => bands, { down: true });
+  const lit = $derived(pointed ?? arrows.at);
+  // Shown again on another tab with the focus still on the chart: what it's at is said as that tab
+  // has it, once its history is in, and not left as nothing till the next key.
+  const drawnFor = $derived(chart ? `${tab} ${range}` : null);
+  $effect(() => {
+    void drawnFor;
+    untrack(() => arrows.again());
+  });
+  const bandId = (key: string) => `band-${key}`;
+  const point = (e: PointerEvent) => (pointed = (e.target as Element).closest('[data-lit]')?.getAttribute('data-lit') ?? null);
 
   // The window is as tall as the page: the backend sizes it when asked.
   let root = $state<HTMLElement>();
@@ -209,10 +221,13 @@
     </div>
 
     <div class="chart" bind:clientWidth={width}>
-      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-      <svg viewBox="0 0 {width || 1} {HEIGHT}" role="img" aria-label={chartLabel(tab, range, chart?.wired != null)} class:lit={lit != null}
-        onpointermove={point} onpointerleave={() => (lit = null)}>
-        <defs>
+      <!-- No tooltip for the focus, as there is for the pointer: the row that lights says as much, and
+           under the chart it would cover the rows. -->
+      <svg viewBox="0 0 {width || 1} {HEIGHT}" role="listbox" tabindex="0" aria-orientation="vertical" aria-label={arrows.name} class:lit={lit != null}
+        aria-activedescendant={arrows.at == null ? undefined : bandId(arrows.at)}
+        onfocus={arrows.focus} onblur={arrows.blur} onkeydown={(e) => { if (arrows.press(e)) pointed = null; }}
+        onpointermove={point} onpointerleave={() => (pointed = null)}>
+        <defs aria-hidden="true">
           <pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
             <rect width="4" height="4" style="fill: var(--track)" />
             <line x1="0" y1="0" x2="0" y2="4" style="stroke: var(--soft)" stroke-width="2" />
@@ -226,16 +241,22 @@
             <line x1="0" y1="0" x2="0" y2="4" style="stroke: var(--accent)" stroke-width="2" />
           </pattern>
         </defs>
-        <rect class="free" width={width || 1} height={HEIGHT} />
+        <rect class="free" aria-hidden="true" width={width || 1} height={HEIGHT} />
+        <!-- What a screen reader hears of a band as the arrows come to it. -->
+        {#snippet band(key: string, looks: string, d: string, tip: string)}
+          {@const o = bands.find((b) => b.key === key)}
+          <path class="band {looks}" class:hl={lit === key} {d} data-tip={tip} data-lit={key}
+            role="option" id={bandId(key)} aria-selected={arrows.at === key} aria-label={o && arrows.said(o)} />
+        {/snippet}
         {#if chart}
           {#each chart.bands as b (b.name)}
-            <path class="band vm shade-{b.shade}" class:hl={lit === vmLit(b.name)} d={b.d} data-tip={b.name} data-lit={vmLit(b.name)} />
+            {@render band(vmBand(b.name), `vm shade-${b.shade}`, b.d, b.name)}
           {/each}
           {#if chart.wired}
-            <path class="band wired" class:hl={lit === 'wired'} d={chart.wired} data-tip="{WIRED.name}: {WIRED.aside}" data-lit="wired" />
+            {@render band('wired', 'wired', chart.wired, `${WIRED.name}: ${WIRED.aside}`)}
           {/if}
-          <path class="band rest" class:hl={lit === 'rest'} d={chart.rest} data-tip="everything else" data-lit="rest" />
-          <path class="line" d={chart.top} />
+          {@render band('rest', 'rest', chart.rest, 'everything else')}
+          <path class="line" aria-hidden="true" d={chart.top} />
         {/if}
       </svg>
       {#if failed}
@@ -244,10 +265,10 @@
     </div>
     <div class="axis"><span>{agoLabel(range)}</span><span>now</span></div>
 
-    <ul class="legend">
+    <!-- The rows are text to read: the keyboard's way to match one to its band is the chart's arrow keys. -->
+    <ul class="legend" onpointerover={point} onpointerleave={() => (pointed = null)}>
       {#each stacked as l, i (l.name)}
-        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-        <li class="row" class:hl={lit === vmLit(l.name)} data-vm={l.name} onmouseenter={() => (lit = vmLit(l.name))} onmouseleave={() => (lit = null)}>
+        <li class="row" class:hl={lit === vmBand(l.name)} data-vm={l.name} data-lit={vmBand(l.name)}>
           <span class="sw shade-{i % SHADES}"></span>
           <span class="part">
             <span class="name serif" class:hot={l.stalled} title={l.stalled ? stalledTip(l.name) : l.name}>{l.name}</span>
@@ -271,9 +292,7 @@
             {/if}
           {/snippet}
           {#each under as c, j (underKeys[j])}
-            <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-            <li class="row sub" class:hl={lit === vmLit(l.name)} data-container={c.name} data-in={l.name} title={containerTip(tab, c)}
-              onmouseenter={() => (lit = vmLit(l.name))} onmouseleave={() => (lit = null)}>
+            <li class="row sub" class:hl={lit === vmBand(l.name)} data-container={c.name} data-in={l.name} title={containerTip(tab, c)} data-lit={vmBand(l.name)}>
               <span></span>
               <span class="part"><bdi class="name serif">{c.name}</bdi><span class="fig num">{amount(tab, c.now)}</span></span>
               {@render vmAside(j)}
@@ -281,9 +300,7 @@
           {/each}
           {#if under.length === 1 && inside}
             <!-- One container leaves one line spare, which the allocation takes: what the guest needs gets its own. -->
-            <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-            <li class="row sub" class:hl={lit === vmLit(l.name)} data-in={l.name}
-              onmouseenter={() => (lit = vmLit(l.name))} onmouseleave={() => (lit = null)}>
+            <li class="row sub" class:hl={lit === vmBand(l.name)} data-in={l.name} data-lit={vmBand(l.name)}>
               <span></span>
               <span class="part"></span>
               {@render vmAside(1)}
@@ -292,15 +309,13 @@
         {/if}
       {/each}
       {#if tab === 'mem' && now?.wired != null}
-        <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-        <li class="row other" class:hl={lit === 'wired'} data-part="wired" onmouseenter={() => (lit = 'wired')} onmouseleave={() => (lit = null)}>
+        <li class="row other" class:hl={lit === 'wired'} data-part="wired" data-lit="wired">
           <span class="sw wired"></span>
           <span class="part"><span class="name serif" title={WIRED.tip}>{WIRED.name}</span><span class="fig num">{amount(tab, now.wired)}</span></span>
           <span class="aside">{WIRED.aside}</span>
         </li>
       {/if}
-      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-      <li class="row other" class:hl={lit === 'rest'} data-part="rest" onmouseenter={() => (lit = 'rest')} onmouseleave={() => (lit = null)}>
+      <li class="row other" class:hl={lit === 'rest'} data-part="rest" data-lit="rest">
         <span class="sw hatched"></span>
         <span class="part"><span class="name serif">everything else</span><span class="fig num">{amount(tab, now?.rest)}</span></span>
         <span class="aside"></span>
@@ -314,9 +329,7 @@
           </li>
         {/if}
         {#each topApps(tab, appsNow) as a (a.name)}
-          <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-          <li class="row sub" class:hl={lit === 'rest'} data-app={a.name} title={appTip(a)}
-            onmouseenter={() => (lit = 'rest')} onmouseleave={() => (lit = null)}>
+          <li class="row sub" class:hl={lit === 'rest'} data-app={a.name} title={appTip(a)} data-lit="rest">
             <span></span>
             <span class="part"><span class="name serif">{a.name}</span><span class="fig num">{amount(tab, a.value)}{@render reported(a.value, a.reported)}</span></span>
             <span class="aside"></span>
@@ -385,6 +398,8 @@
 
   .chart { margin: 12px 0 2px; position: relative; }
   svg { display: block; width: 100%; height: 130px; }
+  /* Clear of the words under it. */
+  svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .free { fill: var(--track); }
   .band { stroke: var(--bg); stroke-width: 0.6; transition: opacity 0.15s; }
   .band.vm { fill: var(--shade); }

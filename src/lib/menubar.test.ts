@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Snapshot, Stack, VmLive, Warn } from './api';
 import {
-  agoLabel, allocatedAside, allocatedTip, amount, appTip, APPS_PENDING, chartLabel, containersByVm, containerTip, insideAside, insideTip, layerAside, sizeTip, layerFigure, layers,
+  agoLabel, allocatedAside, allocatedTip, amount, appTip, APPS_PENDING, bandOptions, chartLabel, containersByVm, containerTip, insideAside, insideTip, layerAside, sizeTip, layerFigure, layers,
   listsTop, ofSentence,
   parseTab, parseTabRange, percentFigure, pickTop, recordingPhrase, reportedFigure, reportedTip, shares, stackChart, stackRefreshMs, TAB_RANGES, topApps,
   topContainers, WIRED, type Layer,
@@ -244,6 +244,19 @@ describe('layers', () => {
     const atlas = layers(shares(fleet, 'mem'), stack, 'mem').find((l) => l.name === 'atlas')!;
     expect(atlas.values).toEqual([null, 25 * GiB]);
     expect(layers(shares(fleet, 'mem'), null, 'mem').map((l) => l.values)).toEqual([null, null]);
+  });
+});
+
+describe('bandOptions', () => {
+  it("goes down the legend, a VM's band told from wired memory's whatever the VM is called", () => {
+    const named = snap([{ ...vm({ name: 'wired' }), latest: { host_rss: 6 * GiB } }], host);
+    const s = shares(named, 'mem');
+    const stack = stackOf({ vms: [{ name: 'gone', avg: [3 * GiB, null], peak: 3 * GiB }] });
+    const options = bandOptions('mem', layers(s, stack, 'mem'), s, true);
+    expect(options.map((o) => o.key)).toEqual(['vm:wired', 'vm:gone', 'wired', 'rest']);
+    expect(options.slice(0, 2).map((o) => o.said)).toEqual(['wired: 6.0 GiB', 'gone: not running']);
+    expect(options[2].said).toMatch(/^wired \(kernel, GPU and drivers\): /);
+    expect(bandOptions('cpu', [], null, false)).toEqual([{ key: 'rest', said: 'everything else: –' }]);
   });
 });
 
