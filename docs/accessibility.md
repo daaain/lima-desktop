@@ -35,8 +35,8 @@ This bears on the chart question: if a row opens into its detail, the opener sho
 | --- | --- | --- | --- |
 | Column card of charts above a bar | `Sketch.svelte:70`, `MemoryShare.svelte:53`; 15 on the overview, 46 on Containers | can't reach | label only ("up to N % of the scale"), card never described |
 | uPlot cursor and legend | `Chart.svelte`; VM page, container detail | can't reach; legend shows latest reading | legend read as a table (latest only); canvas has no text alternative; the legend's click-to-hide series is pointer-only |
-| Capacity block → VM named above | `Capacity.svelte:37-40` | can't reach | fine (all in the label) |
-| Popover row ↔ band highlight | `menubar/+page.svelte:209-315` | can't reach | rows are readable text; band names only in `data-tip` |
+| Capacity block → VM named above | `Capacity.svelte` | **fixed**: each bar is one Tab stop, ← and → move from block to block, Home and End go to the ends, and the line above reads out as for the pointer | **fixed**: a listbox named for the totals, an option per VM (it was one image with them all in its label) |
+| Popover row ↔ band highlight | `menubar/+page.svelte` | **fixed**: the chart is one Tab stop, ↓ and ↑ go down and up the legend's rows, each with its band | **fixed**: a listbox, an option per band with its figure now; the rows are still readable text |
 | Every `title` and rich card | `Tooltip.svelte` | **fixed** for what takes the focus: shown under what Tab or an arrow key comes to, until Escape or the focus moves on | mostly via `aria-description` |
 
 ### 4. Tooltip text that's lost or out of reach
@@ -52,7 +52,7 @@ This bears on the chart question: if a row opens into its detail, the opener sho
 - **Fixed:** the VM page's OOM table rows were `<tr onclick>` with no keyboard route; the container's name is a button now.
 - **Fixed:** scroll boxes without `tabindex` can't be scrolled by keyboard in WebKit: the log, inspect output and Files' viewer are named regions in the Tab order now.
 - Minor: single-choice groups use `aria-pressed` (radio would fit); SortHead's `aria-pressed` reverses rather than releases; "Show 3 config steps" has no expanded state; searches labelled only by placeholder (**fixed**); no skip link past 12 masthead stops; sticky heads cover a focused row on Shift+Tab (16 of 86 on Containers at 600 px); Escape doesn't close a container's detail; VM `<article>`s unnamed.
-- `svelte-ignore a11y_no_noninteractive_element_interactions` in the popover (7×) hides exactly this issue's problem; the rest are justified.
+- **Fixed:** `svelte-ignore a11y_no_noninteractive_element_interactions` in the popover (7×) hid exactly this issue's problem. None is left: the chart is a control, and the legend's rows have no handlers of their own. The rest are justified.
 
 ### 6. Non-text contrast (WCAG 1.4.11, 3:1), where nothing else carries it
 
@@ -77,7 +77,7 @@ Passing: every line, fill and dashed full-scale line against its ground; text th
 2. **Rows as disclosures** (**done**): the line's opener a real button, actions outside it. On a VM's page, where the line under a container's name is what it's doing now (pids and traffic, new each sample), the button is named by the name alone and described by that, so its name doesn't change under a screen reader. Unblocks the chart decision below.
 3. **Tooltips for the keyboard** (**done**): anchored to the element, Escape to dismiss; disabled reasons said where a keyboard reaches them. After Tab and the arrow keys rather than on every `:focus-visible`, which a text field matches when clicked too, and which would open one wherever the app itself puts the focus. A line's opener says what's cut short in it, and nothing where it can all be read, as a tooltip under every line would tire; the rest of the hover-only text on what can't take the focus (4, above) is still open.
 4. **Charts:** summaries in the label on lines and headings; the keyboard convention (focusable, arrows between columns, Home/End, card shown and read through a polite live region) where the full chart is: the VM page and a container's detail (uPlot), and Sketch/MemoryShare wherever they have no detail behind them (project heading).
-5. **Hover-linked highlights:** capacity blocks and popover rows ↔ bands get a focus equivalent.
+5. **Hover-linked highlights** (**done**): capacity blocks and popover rows ↔ bands get a focus equivalent, one Tab stop for each bar and one for the popover's chart (`arrowStop.svelte.ts`). A listbox rather than a slider, as VMs are separate things with names, not points on a scale. The place is kept by the VM's name as the order changes, and what a screen reader is given at the focus is held as it was on arriving, so nothing is read out at each poll; an arrow key reads the figures afresh. No tooltip for it: the line above the bar, or the row that lights, says as much. Not tried in VoiceOver yet.
 6. **Contrast:** the failing marks above, light and dark.
 7. **Keyboard browser tests** with each step, beside the pointer ones in `e2e-ui/ui.test.mjs`.
 
