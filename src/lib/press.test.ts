@@ -3,15 +3,25 @@ import { LONGEST_MS, Press } from './press';
 
 const down = (init: Partial<PointerEvent> = {}) => Object.assign(new Event('pointerdown'), { button: 0 }, init);
 
+/** An animation as far as Press goes: running until paused, finished or cancelled. Paused, it moves on a little first, as WebKit's do. */
+const animation = (playState: AnimationPlayState = 'running') => ({
+  playState,
+  currentTime: 100,
+  pause() { this.playState = 'paused'; this.currentTime += 30; },
+  play() { this.playState = 'running'; },
+});
+
 describe('Press', () => {
   let page: EventTarget;
   let press: Press;
+  let moving: ReturnType<typeof animation>[];
   let done: ReturnType<typeof vi.fn>;
   const wait = () => press.over().then(done as () => void);
   beforeEach(() => {
     vi.useFakeTimers();
     page = new EventTarget();
-    press = new Press(page);
+    moving = [];
+    press = new Press(page, () => moving);
     done = vi.fn();
   });
   afterEach(() => void vi.useRealTimers());
@@ -58,6 +68,38 @@ describe('Press', () => {
     expect(done).toHaveBeenCalled();
   });
 
+  it('stops what moves while the button is down, and lets it go on once the click is handled', async () => {
+    const [gliding, finished] = [animation(), animation('finished')];
+    moving = [gliding, finished];
+    page.dispatchEvent(down());
+    expect([gliding.playState, finished.playState]).toEqual(['paused', 'finished']);
+    expect(gliding.currentTime).toBe(100);
+    page.dispatchEvent(new Event('pointerup'));
+    expect(gliding.playState).toBe('paused');
+    await vi.advanceTimersByTimeAsync(0);
+    expect([gliding.playState, finished.playState]).toEqual(['running', 'finished']);
+  });
+
+  it('leaves alone what was cancelled while it was stopped, which playing would start again', async () => {
+    const gone = animation();
+    moving = [gone];
+    page.dispatchEvent(down());
+    gone.playState = 'idle';
+    page.dispatchEvent(new Event('pointerup'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(gone.playState).toBe('idle');
+  });
+
+  it('lets what it stopped go on after the longest a click could last', async () => {
+    const gliding = animation();
+    moving = [gliding];
+    page.dispatchEvent(down());
+    await vi.advanceTimersByTimeAsync(LONGEST_MS - 1);
+    expect(gliding.playState).toBe('paused');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(gliding.playState).toBe('running');
+  });
+
   it("keeps what waits through a second press, when the first one's end was never heard", async () => {
     page.dispatchEvent(down());
     wait();
@@ -68,6 +110,16 @@ describe('Press', () => {
     page.dispatchEvent(new Event('pointerup'));
     await vi.advanceTimersByTimeAsync(0);
     expect(done).toHaveBeenCalled();
+  });
+
+  it('counts a second press afresh, not cut short by the first', async () => {
+    page.dispatchEvent(down());
+    page.dispatchEvent(new Event('pointerup'));
+    await vi.advanceTimersByTimeAsync(LONGEST_MS - 100);
+    page.dispatchEvent(down());
+    wait();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(done).not.toHaveBeenCalled();
   });
 
   it("isn't ended by the end of the press before, when the two are heard together (a busy page)", async () => {

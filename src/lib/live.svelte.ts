@@ -1,6 +1,7 @@
 // One poll of the backend's snapshot per measuring interval (a second unless Settings says
 // otherwise), shared by every page.
 import { api, type Snapshot } from './api';
+import { press } from './press';
 
 class Live {
   snapshot = $state<Snapshot | null>(null);
@@ -23,7 +24,10 @@ class Live {
     if (this.#timer) clearTimeout(this.#timer);
     this.#timer = null;
     try {
-      this.snapshot = await api.snapshot();
+      const snapshot = await api.snapshot();
+      // It may re-sort a list, or swap a button, that is being clicked.
+      await press.over();
+      this.snapshot = snapshot;
       this.error = null;
     } catch (e) {
       this.error = String(e);

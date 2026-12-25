@@ -2037,6 +2037,104 @@ test("A click on a volume's line opens it, though the sizes come in while the mo
   }
 });
 
+// Snapshots wait, once `hold()` is called, for `land()`, and from then on frontend and atlas use a fiftieth of the memory.
+function reSortOnLanding() {
+  window.__pace = (rate) => { for (const a of document.getAnimations()) a.playbackRate = rate; };
+  // Heard before the app hears it.
+  window.addEventListener('pointerdown', () => window.__pace(1), true);
+  localStorage.setItem('order:vms', 'memory');
+  let holding = false;
+  const landed = new Promise((r) => { window.__land = r; });
+  window.__hold = () => new Promise((waiting) => { holding = waiting; });
+  const shrunk = (o, metric) => ({ ...o, latest: { ...o.latest, [metric]: o.latest[metric] / 50 } });
+  window.__fakeAnswer = async (cmd, args, answer) => {
+    if (cmd !== 'snapshot' || !holding) return answer;
+    holding();
+    await landed;
+    return { ...answer, vms: answer.vms.map((v) => v.instance.name !== 'atlas' ? v
+      : { ...shrunk(v, 'mem_used'), containers: v.containers.map((c) => (c.composeService === 'frontend' ? shrunk(c, 'mem') : c)) }) };
+  };
+}
+
+test('A click reaches the line it was pressed on, though a poll re-sorts the list under it or the line is still gliding', async () => {
+  const line = (page) => page.locator('.line', { has: page.locator('.name', { hasText: /^frontend/ }) }).first();
+  const opened = (page) => line(page).locator('xpath=..').locator('section.detail').waitFor({ timeout: 3000 });
+  for (const [path, target, came] of [
+    ['/containers', (page) => line(page).locator('.name'), opened],
+    ['/vm/atlas', (page) => line(page).locator('.name'), opened],
+    ['/', (page) => page.locator('article.vm a.name', { hasText: 'atlas' }), (page) => page.waitForURL('**/vm/atlas', { timeout: 3000 })],
+  ]) {
+    for (const when of ['under the press', 'just before it']) {
+      // Tall enough for the line to be on the page wherever it goes.
+      const { page, errors, close } = await open(path, { init: reSortOnLanding, height: 2600 });
+      const on = target(page);
+      await on.waitFor();
+      await page.evaluate(() => window.__hold());
+      const top = () => on.evaluate((e) => e.getBoundingClientRect().top);
+      const was = await top();
+      if (when === 'just before it') {
+        await page.evaluate(() => window.__land());
+        // Once it's off, held to be aimed at, and off again as the button goes down.
+        await page.waitForFunction(([e, was]) => {
+          if (Math.abs(e.getBoundingClientRect().top - was) <= 5) return false;
+          window.__pace(0);
+          return true;
+        }, [await on.elementHandle(), was]);
+      }
+      const [x, y] = await on.evaluate((e) => { const r = e.getBoundingClientRect(); return [r.left + 12, r.top + r.height / 2]; });
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      if (when === 'under the press') await page.evaluate(() => window.__land());
+      // Time enough for the line to leave the pointer, if it moves.
+      await page.waitForTimeout(600);
+      await page.mouse.up();
+      await came(page).catch(() => assert.fail(`${path}: a click with the re-sort ${when} was lost`));
+      assert.deepEqual(errors, [], path);
+      await close();
+    }
+  }
+});
+
+test('A click on an image or a volume opens it, though a reload drops lines above it while the mouse is down', async () => {
+  for (const [path, cmd, name] of [['/images', 'images', 'postgres'], ['/volumes', 'volumes', 'atlas_pgdata']]) {
+    const { page, errors, close } = await open(path, {
+      // Tall enough not to scroll: at its end, a page grown shorter would scroll the line back under the pointer.
+      height: 2600,
+      init: () => {
+        const landed = new Promise((r) => { window.__land = r; });
+        window.__fakeAnswer = async (cmd, args, answer) => {
+          if (cmd !== window.__holding || args.vm !== 'atlas') return answer;
+          window.__asked = true;
+          await landed;
+          // The untagged images; an unused volume.
+          return answer.filter((x) => (x.tags ? x.tags.length > 0 : x.name !== 'atlas_node_modules'));
+        };
+      },
+    });
+    // The sizes coming in add a line to the summary, which moves the list down.
+    await page.getByRole('button', { name: 'Measure again' }).waitFor();
+    await still(page);
+    const line = page.locator('.line', { has: page.locator('.name', { hasText: name }) }).first();
+    const top = () => line.evaluate((e) => e.getBoundingClientRect().top + scrollY);
+    await page.evaluate((cmd) => { window.__holding = cmd; }, cmd);
+    await page.getByRole('button', { name: 'Refresh' }).click();
+    await page.waitForFunction(() => window.__asked);
+    await line.locator('.name').hover();
+    const was = await top();
+    await page.mouse.down();
+    await page.evaluate(() => window.__land());
+    // Time enough for the line to leave the pointer, if it moves.
+    await page.waitForTimeout(600);
+    await page.mouse.up();
+    await line.locator('xpath=..').locator('section.detail').waitFor({ timeout: 3000 }).catch(() => assert.fail(`${path}: the click was lost`));
+    // And the reload is in, now that it's let go.
+    await still(page);
+    assert.ok(await top() < was - 20, `${path}: the lines above are still there`);
+    assert.deepEqual(errors, [], path);
+    await close();
+  }
+});
+
 test('Images and Volumes open on what was already fetched', async () => {
   const { page, errors, close } = await open('/');
   await page.locator('article').first().waitFor();
