@@ -14,7 +14,7 @@ export class Press {
   #down = false;
   #waiting: (() => void)[] = [];
   #stopped: Moving[] = [];
-  #longest: ReturnType<typeof setTimeout> | undefined;
+  #ending: ReturnType<typeof setTimeout> | undefined;
 
   /** `moving` lists what moves on the page. */
   constructor(page: EventTarget | undefined, private moving: () => Moving[] = () => []) {
@@ -25,14 +25,14 @@ export class Press {
       if ((e as PointerEvent).button === 0) this.#begin();
     }, true);
     // The click is sent after the button comes up, in the same turn: let it be handled first.
-    for (const end of ['pointerup', 'pointercancel']) page?.addEventListener(end, () => setTimeout(() => this.#end()), true);
+    for (const end of ['pointerup', 'pointercancel']) page?.addEventListener(end, () => this.#endIn(0), true);
   }
 
   #begin() {
     // After a press never heard to end, what waited for it waits for this one.
     this.#resume();
     this.#down = true;
-    this.#longest = setTimeout(() => this.#end(), LONGEST_MS);
+    this.#endIn(LONGEST_MS);
     this.#stopped = this.moving().filter((a) => a.playState === 'running');
     for (const a of this.#stopped) {
       const { currentTime } = a;
@@ -42,14 +42,17 @@ export class Press {
     }
   }
 
-  #end() {
-    this.#resume();
-    this.#down = false;
-    for (const go of this.#waiting.splice(0)) go();
+  /** In place of any end already due, so that of an earlier press can't end this one. */
+  #endIn(ms: number) {
+    clearTimeout(this.#ending);
+    this.#ending = setTimeout(() => {
+      this.#resume();
+      this.#down = false;
+      for (const go of this.#waiting.splice(0)) go();
+    }, ms);
   }
 
   #resume() {
-    clearTimeout(this.#longest);
     // One cancelled meanwhile (its line has gone) would start again.
     for (const a of this.#stopped) if (a.playState === 'paused') a.play();
     this.#stopped = [];
