@@ -905,7 +905,7 @@ test("Each VM's containers are split by compose project, each project's heading 
   assert.equal(await project.locator('.bar .own').count(), 1);
   assert.ok(await project.getByRole('img', { name: /^CPU .+ of the VM's 8 cores$/ }).isVisible());
   // Above them, the project over the range: its containers' histories added up, with its peak.
-  await project.getByRole('img', { name: /this project's part of its VM's memory in use$/ }).waitFor();
+  await project.getByRole('img', { name: /^Memory, the last 24 h: this project [\d.]+ GiB on average, of the VM's 48\.0 GiB$/ }).waitFor();
   assert.match(await project.innerText(), /peak .+ in (the last )?\d/);
   // What is in no project comes first, under no heading: the VM's own.
   const first = await atlas.locator('.line, .project').first().innerText();
