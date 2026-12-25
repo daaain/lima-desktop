@@ -36,7 +36,7 @@ function take(el: HTMLElement | SVGElement, title: string) {
   changes?.observe(el, { attributeFilter: ['title'], attributeOldValue: true });
 }
 
-const changes = typeof MutationObserver === 'undefined' ? null : new MutationObserver((records) => {
+function hear(records: MutationRecord[]) {
   for (const { target, oldValue } of records) {
     const el = target as HTMLElement | SVGElement;
     const title = el.getAttribute('title');
@@ -46,10 +46,14 @@ const changes = typeof MutationObserver === 'undefined' ? null : new MutationObs
     else forget(el);
     tooltip.say(el, el.dataset.tip);
   }
-});
+}
+
+const changes = typeof MutationObserver === 'undefined' ? null : new MutationObserver(hear);
 
 /** What an element's tooltip says, its `title` taken over if it hasn't been. */
 export function textOf(el: HTMLElement | SVGElement): string {
+  // A change not heard yet first, or emptying it here would look like the page's doing.
+  if (changes) hear(changes.takeRecords());
   const title = el.getAttribute('title');
   if (title) take(el, title);
   return el.dataset.tip ?? '';

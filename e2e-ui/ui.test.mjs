@@ -2613,6 +2613,19 @@ test("A tooltip's text goes or changes with what it's about, for screen readers 
   await users.hover();
   await page.waitForTimeout(400);
   assert.equal(await tip.count(), 0, 'and it stays gone');
+  // Changed and pointed at again at once, before the change is heard: the new text is kept.
+  const kept = await page.evaluate(async () => {
+    document.body.insertAdjacentHTML('beforeend', '<span id="t-at-once" title="before">a</span>');
+    const el = document.getElementById('t-at-once');
+    const point = () => el.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 5, clientY: 5 }));
+    point();
+    await new Promise((r) => setTimeout(r));
+    el.title = 'after';
+    point();
+    await new Promise((r) => setTimeout(r));
+    return [el.dataset.tip, el.getAttribute('aria-description')];
+  });
+  assert.deepEqual(kept, ['after', 'after']);
   assert.deepEqual(errors, []);
   await close();
 });
