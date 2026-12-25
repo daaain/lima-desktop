@@ -2128,7 +2128,7 @@ test('A click on an image or a volume opens it, though a reload drops lines abov
     await page.mouse.up();
     await line.locator('xpath=..').locator('section.detail').waitFor({ timeout: 3000 }).catch(() => assert.fail(`${path}: the click was lost`));
     // And the reload comes in, now that it's let go: waited for, as nothing moves for an instant before it does.
-    await page.waitForFunction(({ el, was }) => el.getBoundingClientRect().top + scrollY < was - 20, { el: await line.elementHandle(), was }, { timeout: 3000 })
+    await page.waitForFunction(({ el, was }) => el.isConnected && el.getBoundingClientRect().top + scrollY < was - 20, { el: await line.elementHandle(), was }, { timeout: 3000 })
       .catch(() => assert.fail(`${path}: the lines above are still there`));
     assert.deepEqual(errors, [], path);
     await close();
