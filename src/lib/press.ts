@@ -1,8 +1,8 @@
 // A click is the mouse going down and up on the same thing. A list that re-sorts in between moves
 // the line from under the pointer, and the click is lost, or lands on another line; so does one
 // still gliding to its place. So while the button is down the page holds still: what moves is
-// stopped, and what re-sorts a list on its own (a poll, live.svelte.ts; a measurement,
-// measured.svelte.ts) waits.
+// stopped, and what re-sorts a list on its own (a poll, live.svelte.ts; a reload,
+// perVmList.svelte.ts; a measurement, measured.svelte.ts) waits.
 
 /** Longer than a click is held for. A press may never be heard to end (a window that lost it), and
  * holds nothing up past this. */

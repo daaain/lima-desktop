@@ -2095,6 +2095,46 @@ test('A click reaches the line it was pressed on, though a poll re-sorts the lis
   }
 });
 
+test('A click on an image or a volume opens it, though a reload drops lines above it while the mouse is down', async () => {
+  for (const [path, cmd, name] of [['/images', 'images', 'postgres'], ['/volumes', 'volumes', 'atlas_pgdata']]) {
+    const { page, errors, close } = await open(path, {
+      // Tall enough not to scroll: at its end, a page grown shorter would scroll the line back under the pointer.
+      height: 2600,
+      init: () => {
+        const landed = new Promise((r) => { window.__land = r; });
+        window.__fakeAnswer = async (cmd, args, answer) => {
+          if (cmd !== window.__holding || args.vm !== 'atlas') return answer;
+          window.__asked = true;
+          await landed;
+          // The untagged images; an unused volume.
+          return answer.filter((x) => (x.tags ? x.tags.length > 0 : x.name !== 'atlas_node_modules'));
+        };
+      },
+    });
+    // The sizes coming in add a line to the summary, which moves the list down.
+    await page.getByRole('button', { name: 'Measure again' }).waitFor();
+    await still(page);
+    const line = page.locator('.line', { has: page.locator('.name', { hasText: name }) }).first();
+    const top = () => line.evaluate((e) => e.getBoundingClientRect().top + scrollY);
+    await page.evaluate((cmd) => { window.__holding = cmd; }, cmd);
+    await page.getByRole('button', { name: 'Refresh' }).click();
+    await page.waitForFunction(() => window.__asked);
+    await line.locator('.name').hover();
+    const was = await top();
+    await page.mouse.down();
+    await page.evaluate(() => window.__land());
+    // Time enough for the line to leave the pointer, if it moves.
+    await page.waitForTimeout(600);
+    await page.mouse.up();
+    await line.locator('xpath=..').locator('section.detail').waitFor({ timeout: 3000 }).catch(() => assert.fail(`${path}: the click was lost`));
+    // And the reload is in, now that it's let go.
+    await still(page);
+    assert.ok(await top() < was - 20, `${path}: the lines above are still there`);
+    assert.deepEqual(errors, [], path);
+    await close();
+  }
+});
+
 test('Images and Volumes open on what was already fetched', async () => {
   const { page, errors, close } = await open('/');
   await page.locator('article').first().waitFor();

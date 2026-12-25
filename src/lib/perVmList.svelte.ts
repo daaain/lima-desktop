@@ -1,6 +1,7 @@
 // A list gathered from every running VM on demand (images, volumes): not part of the 1 Hz
 // snapshot, so fetched when a view opens, after its actions, on request, and slowly in between.
 import { fromEachVm, type PerVm, type VmError } from './perVm';
+import { press } from './press';
 
 export const SLOW_REFRESH_MS = 15_000;
 
@@ -22,6 +23,8 @@ export class PerVmList<T> {
     const call = ++this.#latest;
     this.loading = true;
     const { ok, failed } = await fromEachVm(vms, this.#fetch);
+    // A line come or gone moves those under it, one of which may be being clicked.
+    await press.over();
     if (call !== this.#latest) return; // a newer load is under way
     this.ok = ok;
     this.failed = failed;
