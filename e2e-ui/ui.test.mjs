@@ -2510,7 +2510,7 @@ for (const [where, path, chartsIn] of CHARTED) {
     const later = (minutes) => page.clock.setFixedTime(new Date(NOW.getTime() + minutes * 60_000));
     await page.evaluate(() => (window.__fails = true));
     await later(1);
-    await status.getByText("The history couldn't be read.", { exact: true }).waitFor({ timeout: 5000 });
+    await status.getByText("The latest history couldn't be read, so the charts may be behind.", { exact: true }).waitFor({ timeout: 5000 });
     assert.equal(await part.locator('.u-wrap').count(), 4);
     assert.equal(await memory.count(), 1);
     assert.equal(await time(), was, 'true up to their end');
@@ -2522,7 +2522,7 @@ for (const [where, path, chartsIn] of CHARTED) {
     // Another range chosen takes the sentence away too.
     await page.evaluate(() => (window.__fails = true));
     await later(3);
-    await status.getByText("The history couldn't be read.", { exact: true }).waitFor({ timeout: 5000 });
+    await status.getByText("The latest history couldn't be read, so the charts may be behind.", { exact: true }).waitFor({ timeout: 5000 });
     await page.evaluate(() => (window.__fails = false));
     await page.getByRole('group', { name: 'Time range' }).getByRole('button', { name: '24 h' }).click();
     await part.getByRole('slider', { name: /^Memory chart, .*, the last 24 h$/ }).waitFor();

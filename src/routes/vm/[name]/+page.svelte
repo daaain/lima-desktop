@@ -220,7 +220,7 @@
   {#if vm.probeError}<p class="error">metrics: {vm.probeError}</p>{/if}
   {#if vm.podmanError}<p class="error">podman: {vm.podmanError}</p>{/if}
 
-  <Unread unread={charts.unread} />
+  <Unread unread={charts.unread} charts={charts.series != null} />
   <Sizing inst={i} entity={vm.entity} latest={l} {from} {to} over={range.key} series={charts.series} seriesOver={charts.over} markers={memoryMarkers} memoryParts={memoryParts} cpuParts={cpuParts}
     oomEvents={eventsShown === undefined ? undefined : eventsShown && eventsShown.oom} stalls={eventsShown === undefined ? undefined : eventsShown && eventsShown.stalls}
     eventsFor={eventsShown === undefined ? null : { vm: name, over: range.key }} bind:hints />

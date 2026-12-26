@@ -884,8 +884,10 @@ const VZ_BACKED = "On vz, guest memory is only backed as it's touched, and isn't
  */
 const RESTART_FLOOR = 1024 ** 3;
 
-/** Where a history's charts would be, or above the last ones read, while it can't be. */
+/** Where a history's charts would be, while it can't be read. */
 export const HISTORY_UNREAD = "The history couldn't be read.";
+/** Above those last read, while a refresh of them fails. */
+export const LATEST_UNREAD = "The latest history couldn't be read, so the charts may be behind.";
 
 /**
  * Under a vz VM's memory chart: what it costs the computer (`hostRss`, its footprint and Lima's

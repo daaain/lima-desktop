@@ -103,7 +103,7 @@
             <Bar pct={self.pct} behind={self.behind} own={self.own} tick={self.tick} hot={self.hot} label={self.label} />
           </div>
         {/if}
-        <Unread unread={charts.unread} />
+        <Unread unread={charts.unread} charts={charts.series != null} />
         <div class="charts">
           <Chart title="Memory" whose={name} over={charts.over} data={charts.series} format={(v) => bytes(v)} ceiling={limit} markers={oomMarkers}
             lines={[
