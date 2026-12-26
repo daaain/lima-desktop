@@ -920,23 +920,24 @@ export function restartNote(vmType: string | undefined, hostRss: number | undefi
 }
 
 const UNSAVED_WHY: Record<UnsavedWhy, string> = {
-  diskFull: 'the disk is full',
-  locked: 'another program has its file locked',
-  notWritable: "its file can't be written to",
-  damaged: 'its file is damaged',
+  diskFull: 'The disk is full',
+  locked: 'Another program is using the history file',
+  notWritable: "The history file can't be written to",
+  damaged: 'The history file is damaged',
   other: '',
 };
 
-/** That the history can't be saved: `what`, since when and why; and `risk`, what quitting now would lose. */
+/** That the history can't be saved: `what`, why and since when; and `risk`, what quitting now would lose and what to do. */
 export function unsavedSaid(u: Unsaved, now: number): { what: string; risk: string } {
   const time = clock(u.since, Infinity);
   const since = day(u.since) === day(now) ? time : `${day(u.since)} at ${time}`;
   const why = UNSAVED_WHY[u.why];
-  const risk = u.dropped
-    ? "only the latest of what's been measured since still fits in memory, and it's lost if the app quits."
-    : "what's been measured since is only in memory, and lost if the app quits.";
+  const [first, rest] = u.closed
+    ? ['history', `from before ${since} can't be shown, and readings since aren't being saved.`]
+    : ['readings', `since ${since} aren't being saved.`];
+  const [gone, lost] = u.dropped ? ['The oldest are already lost. ', 'the rest will be too'] : ['', "they'll be lost"];
   return {
-    what: `History hasn't been saved since ${since}${why && `: ${why}`}.`,
-    risk: u.why === 'diskFull' ? `Free some space: ${risk}` : risk[0].toUpperCase() + risk.slice(1),
+    what: why ? `${why}, so ${first} ${rest}` : `${first[0].toUpperCase()}${first.slice(1)} ${rest}`,
+    risk: gone + (u.why === 'diskFull' ? `Free some space before you quit the app, or ${lost}.` : `If you quit the app now, ${lost}.`),
   };
 }

@@ -13,7 +13,7 @@
 use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::oom::{OomEvent, Source};
 use crate::stall::{End, Stall};
@@ -32,6 +32,10 @@ const MAX_UNSAVED_ROWS: usize = 200_000;
 /// Saves failing one after another before it's said (half a minute of them): one or two may only
 /// have met another program's lock.
 const FAILED_SAVES_SAID: u32 = 3;
+
+/// With less than this free, it's for want of room that the history doesn't open: APFS keeps some
+/// back, and calls a megabyte free where not one more byte can be written.
+const ROOM_TO_OPEN: u64 = 16 << 20;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -300,6 +304,8 @@ pub struct Unsaved {
     pub why: Why,
     /// Past [`MAX_UNSAVED_ROWS`]: the oldest of what was measured since is lost already.
     pub dropped: bool,
+    /// The file couldn't even be opened, so what was recorded before can't be read either.
+    pub closed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -324,6 +330,23 @@ impl From<&rusqlite::Error> for Why {
     }
 }
 
+impl Why {
+    /// Why the history at `path` couldn't be opened. SQLite needs room beside the file to open it
+    /// (for its shared memory), and without any only says it can't.
+    fn not_opened(e: &rusqlite::Error, path: &Path) -> Why {
+        let free = path.parent().and_then(crate::host_use::statvfs).map(|(available, _)| available);
+        Why::from(e).with_free(free)
+    }
+
+    /// With this much room free, if that's known.
+    fn with_free(self, free: Option<u64>) -> Why {
+        match self {
+            Why::NotWritable | Why::Other if free.is_some_and(|b| b < ROOM_TO_OPEN) => Why::DiskFull,
+            why => why,
+        }
+    }
+}
+
 /// The table an entity's row is in: one that couldn't be saved yet has an id below 0.
 fn table_of(entity: i64) -> &'static str {
     if entity < 0 { "entity_unsaved" } else { "entity" }
@@ -331,6 +354,8 @@ fn table_of(entity: i64) -> &'static str {
 
 pub struct Store {
     db: Connection,
+    /// The history's file, while it can't be opened ([`Store::open_or_keep`]); `db` is in memory.
+    closed: Option<PathBuf>,
     kinds: HashMap<i64, Kind>,
     raw: HashMap<(i64, i64), Chunk>,
     rollup: HashMap<(i64, i64), Chunk>,
@@ -502,6 +527,53 @@ impl Store {
         Self::init(Connection::open(path)?)
     }
 
+    /// The history at `path`, or where it can't be opened (a full disk), one in memory that joins it
+    /// at the first flush that can open it. Everything in that one counts as not saved.
+    pub fn open_or_keep(path: &Path, now: i64) -> rusqlite::Result<Store> {
+        let e = match Self::open(path) {
+            Ok(store) => return Ok(store),
+            Err(e) => e,
+        };
+        let why = Why::not_opened(&e, path);
+        log::error!("opening the history, kept in memory until it opens: {e} ({why:?})");
+        let mut store = Self::in_memory()?;
+        // Said at once: what was recorded before is missing from every chart.
+        store.failing = Some((Unsaved { since: now, why, dropped: false, closed: true }, FAILED_SAVES_SAID));
+        store.closed = Some(path.to_owned());
+        Ok(store)
+    }
+
+    /// Open the file that couldn't be, and carry on in it with what's in memory: the entities, all
+    /// still unsaved ([`Store::entity`]), are saved with their readings by the flush this is part of.
+    fn open_closed(&mut self) -> rusqlite::Result<()> {
+        let Some(path) = &self.closed else {
+            return Ok(());
+        };
+        let mut file = Self::open(path)?;
+        let kills: Vec<OomEvent> =
+            self.oom_events(None, i64::MIN, i64::MAX, i64::MAX as usize)?.into_iter().map(|r| r.event).collect();
+        file.add_oom_events(&kills)?;
+        for r in self.stalls(None, i64::MIN, i64::MAX, i64::MAX as usize)? {
+            file.add_stall(&r.stall)?;
+        }
+        {
+            let mut from = self.db.prepare(
+                "SELECT id, kind, vm, key, name, first_seen, last_seen, project, service FROM entity_unsaved",
+            )?;
+            let mut to = file.db.prepare("INSERT INTO entity_unsaved VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)")?;
+            let mut rows = from.query([])?;
+            while let Some(r) = rows.next()? {
+                let row: Vec<rusqlite::types::Value> = (0..9).map(|i| r.get(i)).collect::<Result<_, _>>()?;
+                to.execute(rusqlite::params_from_iter(row))?;
+            }
+        }
+        self.kinds.extend(file.kinds);
+        self.db = file.db;
+        self.closed = None;
+        log::info!("the history is open");
+        Ok(())
+    }
+
     pub fn in_memory() -> rusqlite::Result<Store> {
         Self::init(Connection::open_in_memory()?)
     }
@@ -565,6 +637,7 @@ impl Store {
         }
         Ok(Store {
             db,
+            closed: None,
             kinds,
             raw: HashMap::new(),
             rollup: HashMap::new(),
@@ -707,7 +780,7 @@ impl Store {
     /// over (older than `now`'s) are dropped from memory once written. One that fails (a full disk,
     /// a locked database) keeps what it couldn't write for the next, up to [`MAX_UNSAVED_ROWS`].
     pub fn flush(&mut self, now: i64) -> rusqlite::Result<()> {
-        let wrote = self.write_dirty();
+        let wrote = self.open_closed().and_then(|()| self.write_dirty());
         match &wrote {
             Ok(()) => (self.saved_at, self.failing) = (Some(now), None),
             Err(e) => {
@@ -716,7 +789,9 @@ impl Store {
                     Some((u, n)) => (u.since, u.dropped, n),
                     None => (self.saved_at.unwrap_or(now), false, 0),
                 };
-                self.failing = Some((Unsaved { since, why: e.into(), dropped: dropped || forgot }, failed + 1));
+                let why = self.closed.as_ref().map_or_else(|| e.into(), |path| Why::not_opened(e, path));
+                let unsaved = Unsaved { since, why, dropped: dropped || forgot, closed: self.closed.is_some() };
+                self.failing = Some((unsaved, failed + 1));
             }
         }
         let current_minute = now - now.rem_euclid(MINUTE);
@@ -1852,6 +1927,88 @@ mod tests {
         let all = s.entities(None).unwrap();
         assert_eq!(all.len(), 2);
         assert_eq!(all.iter().find(|e| e.id == 2).unwrap().first_seen, 5000);
+    }
+
+    #[test]
+    fn a_history_that_cant_be_opened_is_kept_in_memory_and_joined_to_it_once_it_can() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("m.db");
+        let start = 100 * MINUTE;
+        {
+            let mut s = Store::open(&path).unwrap();
+            s.entity(Kind::Container, "a", "db", "db", 0).unwrap();
+            let vm = s.entity(Kind::Vm, "a", "a", "a", 0).unwrap();
+            s.ingest(vm, start + 1000, vm_row(1));
+            s.flush(start + 2000).unwrap();
+        }
+        // Moved away, with a directory in its place, which can't be opened as a file.
+        let away = dir.path().join("away.db");
+        std::fs::rename(&path, &away).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let mut s = Store::open_or_keep(&path, start + 5000).unwrap();
+        let said = s.unsaved().expect("said at once: what was recorded before can't be shown");
+        assert_eq!(said, Unsaved { since: start + 5000, why: Why::NotWritable, dropped: false, closed: true });
+
+        let vm = s.entity(Kind::Vm, "a", "a", "a", start + 6000).unwrap();
+        let web = s.entity(Kind::Container, "a", "web", "web", start + 6000).unwrap();
+        s.label_entity(web, Some("shop"), Some("web")).unwrap();
+        s.ingest(vm, start + 6000, vm_row(3));
+        s.ingest(web, start + 6000, ct_row(9));
+        s.add_oom_events(&[kill("a", start + 6000, 7, Some("web"))]).unwrap();
+        s.add_stall(&stall("a", start + 6000)).unwrap();
+        s.flush(start + 10_000).unwrap_err();
+        assert_eq!(s.unsaved(), Some(said));
+        let used = |s: &mut Store, id| s.series(id, start, start + MINUTE, 1).unwrap().metrics["mem_used"].max.clone();
+        assert_eq!(used(&mut s, vm), [Some(3)], "read meanwhile");
+
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::rename(&away, &path).unwrap();
+        s.flush(start + 20_000).unwrap();
+        assert_eq!(s.unsaved(), None);
+        s.ingest(vm, start + 21_000, vm_row(2));
+        s.flush(start + 22_000).unwrap();
+        drop(s);
+
+        let mut s = Store::open(&path).unwrap();
+        assert_eq!(s.entities(None).unwrap().len(), 3, "the VM it knew is the same one");
+        let vm = s.entity(Kind::Vm, "a", "a", "a", start).unwrap();
+        let rows = s.rows_between("raw", vm, 0, i64::MAX / 2, MINUTE).unwrap();
+        assert_eq!(rows.iter().map(|r| r.0 - start).collect::<Vec<_>>(), [1000, 6000, 21_000], "one minute, whole");
+        assert_eq!(used(&mut s, vm), [Some(3)]);
+        assert_eq!(s.compose_entities("a", "shop", None, 0, start + MINUTE).unwrap().len(), 1);
+        let kills = s.oom_events(None, 0, start + MINUTE, 10).unwrap();
+        assert_eq!(kills.iter().map(|k| k.container_name.as_deref()).collect::<Vec<_>>(), [Some("web")]);
+        assert_eq!(s.stalls(None, 0, start + MINUTE, 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_history_that_cant_be_opened_for_want_of_room_says_that() {
+        // What a full APFS disk still calls free.
+        assert_eq!(Why::NotWritable.with_free(Some(1_142_784)), Why::DiskFull);
+        assert_eq!(Why::Other.with_free(Some(0)), Why::DiskFull);
+        assert_eq!(Why::NotWritable.with_free(Some(1 << 30)), Why::NotWritable);
+        assert_eq!(Why::NotWritable.with_free(None), Why::NotWritable);
+        assert_eq!(Why::Damaged.with_free(Some(0)), Why::Damaged);
+        assert_eq!(Why::Locked.with_free(Some(0)), Why::Locked);
+    }
+
+    #[test]
+    fn a_history_that_opens_is_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut s = Store::open_or_keep(&dir.path().join("m.db"), 0).unwrap();
+        assert_eq!(s.unsaved(), None);
+        assert!(s.entity(Kind::Vm, "a", "a", "a", 0).unwrap() > 0);
+    }
+
+    #[test]
+    fn a_damaged_history_is_left_as_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("m.db");
+        std::fs::write(&path, "not a database ".repeat(1000)).unwrap();
+        let mut s = Store::open_or_keep(&path, 0).unwrap();
+        assert_eq!(s.unsaved().unwrap().why, Why::Damaged);
+        s.flush(10_000).unwrap_err();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "not a database ".repeat(1000));
     }
 
     #[test]

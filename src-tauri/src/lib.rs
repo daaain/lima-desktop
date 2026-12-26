@@ -68,10 +68,13 @@ pub fn run() {
         .plugin(tauri_plugin_window_state::Builder::default().with_denylist(&[menubar::POPOVER]).build())
         .setup(|app| {
             let dir = data_dir(app)?;
-            std::fs::create_dir_all(&dir)?;
+            // Without it (a full disk) the history is kept in memory, and the settings are the defaults.
+            if let Err(e) = std::fs::create_dir_all(&dir) {
+                log::error!("making {}: {e}", dir.display());
+            }
             let path = dir.join("metrics.db");
             log::info!("metrics history in {}", path.display());
-            let store = store::Store::open(&path)?;
+            let store = store::Store::open_or_keep(&path, collector::now_ms())?;
             let saved = settings::Saved::load(dir.join("settings.json"));
             let collector = collector::Collector::new(store, collector::Retention::default());
             collector.set_interval(saved.get().interval_secs);
