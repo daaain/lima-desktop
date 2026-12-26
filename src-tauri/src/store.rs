@@ -26,8 +26,8 @@ pub const MINUTE: i64 = 60_000;
 const HOUR: i64 = 3_600_000;
 /// Spans up to this long are answered from raw samples; longer ones from minute rollups.
 const RAW_QUERY_SPAN: i64 = 6 * HOUR;
-/// Samples kept in memory while they can't be saved: some 40 MB of them. Hours of a few containers,
-/// or about one of a hundred.
+/// Samples kept in memory while they can't be saved: some 40 MB of them. At one a second, hours of a
+/// few containers, or half an hour of a hundred.
 const MAX_UNSAVED_ROWS: usize = 200_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -698,11 +698,20 @@ impl Store {
             "DELETE FROM vm_stall WHERE COALESCE(end_ts, start) < ?1 AND end_reason IS NOT NULL",
             params![now - rollup_ms],
         )?;
-        n += self.db.execute(
-            "DELETE FROM entity WHERE last_seen < ?1
-               AND id NOT IN (SELECT entity FROM raw) AND id NOT IN (SELECT entity FROM rollup)",
-            params![now - rollup_ms],
-        )?;
+        let empty: Vec<(i64, i64)> = self
+            .db
+            .prepare(
+                "SELECT id, last_seen FROM entity WHERE last_seen < ?1
+                   AND id NOT IN (SELECT entity FROM raw) AND id NOT IN (SELECT entity FROM rollup)",
+            )?
+            .query_map(params![now - rollup_ms], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        for (id, saved) in empty {
+            // Seen since, with that not saved yet: its readings are still to be saved under this id.
+            if self.last_seen(id, saved) < now - rollup_ms {
+                n += self.db.execute("DELETE FROM entity WHERE id=?1", params![id])?;
+            }
+        }
         Ok(n)
     }
 
@@ -825,14 +834,15 @@ impl Store {
     fn rows_for(&self, entity: i64, from: i64, to: i64, use_raw: bool) -> rusqlite::Result<Vec<(i64, Vec<i64>)>> {
         let (table, span) = if use_raw { ("raw", MINUTE) } else { ("rollup", HOUR) };
         let mut rows = self.rows_between(table, entity, from, to, span)?;
+        let unsaved = |t0: i64| self.dirty_raw.contains(&(entity, t0));
+        // An unsaved minute is read as it will be saved, in place of what is on disk of it.
+        rows.retain(|r| !unsaved(r.0 - r.0.rem_euclid(MINUTE)));
         let ncols = self.ncols(entity);
         for &(e, t0) in &self.dirty_raw {
             if e != entity || t0 > to || t0 + MINUTE <= from {
                 continue;
             }
-            // The minute as it will be saved, in place of what is on disk of it.
             let minute = self.whole_minute((e, t0))?;
-            rows.retain(|r| r.0 < t0 || r.0 >= t0 + MINUTE);
             if use_raw {
                 rows.extend(minute);
             } else {
@@ -1480,6 +1490,20 @@ mod tests {
         left.sort_unstable();
         assert_eq!(left, [7, 8, 9]);
         assert_eq!(s.raw.len(), 3);
+    }
+
+    #[test]
+    fn retention_keeps_an_entity_seen_since_the_last_save() {
+        let mut s = Store::in_memory().unwrap();
+        let vm = s.entity(Kind::Vm, "back", "back", "back", 0).unwrap();
+        s.entity(Kind::Vm, "gone", "gone", "gone", 0).unwrap();
+        // Back after longer than anything is kept, and its first readings can't be saved yet.
+        let now = 100 * HOUR;
+        noisy_minute(&mut s, vm, now / MINUTE);
+        s.retain(now, HOUR, 2 * HOUR).unwrap();
+        s.flush(now + MINUTE).unwrap();
+        let names: Vec<_> = s.entities(None).unwrap().into_iter().map(|e| e.name).collect();
+        assert_eq!(names, ["back"]);
     }
 
     #[test]
