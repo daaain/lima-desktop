@@ -3904,16 +3904,20 @@ test("Walking a list backwards with the keyboard never leaves the focus under it
     await page.locator('.line button').last().focus();
     let stops = 0;
     const under = [];
+    const look = () => page.evaluate(() => {
+      const el = document.activeElement;
+      const head = el.closest('.lines section')?.querySelector('.vm-head, .group-head');
+      if (!head) return null;
+      const [e, h] = [el, head].map((x) => x.getBoundingClientRect());
+      // One taller than what's left of the window can't be all in view.
+      const fits = e.height < innerHeight - h.height;
+      return { name: el.getAttribute('aria-label') ?? el.textContent.trim().slice(0, 40), under: !head.contains(el) && fits && e.top < h.bottom && e.bottom > h.top };
+    });
     for (;;) {
-      const at = await page.evaluate(() => {
-        const el = document.activeElement;
-        const head = el.closest('.lines section')?.querySelector('.vm-head, .group-head');
-        if (!head) return null;
-        const [e, h] = [el, head].map((x) => x.getBoundingClientRect());
-        // One taller than what's left of the window can't be all in view.
-        const fits = e.height < innerHeight - h.height;
-        return { name: el.getAttribute('aria-label') ?? el.textContent.trim().slice(0, 40), under: !head.contains(el) && fits && e.top < h.bottom && e.bottom > h.top };
-      });
+      let at = await look();
+      // WebKit moves the focus, then scrolls to it a moment later: under the heading is only where
+      // it's left if it's still there after that.
+      for (const until = Date.now() + 1000; at?.under && Date.now() < until; ) at = await look();
       if (!at) break;
       stops++;
       if (at.under) under.push(at.name);
