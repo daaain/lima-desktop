@@ -26,6 +26,9 @@ pub const MINUTE: i64 = 60_000;
 const HOUR: i64 = 3_600_000;
 /// Spans up to this long are answered from raw samples; longer ones from minute rollups.
 const RAW_QUERY_SPAN: i64 = 6 * HOUR;
+/// Samples kept in memory while they can't be saved: some 40 MB of them. Hours of a few containers,
+/// or about one of a hundred.
+const MAX_UNSAVED_ROWS: usize = 200_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -212,6 +215,14 @@ pub fn decode(blob: &[u8]) -> Option<(Rows, usize)> {
     Some((rows, ncols))
 }
 
+/// A minute's samples on disk, and those in memory from after them.
+fn joined(mut on_disk: Vec<(i64, Vec<i64>)>, mut new: Vec<(i64, Vec<i64>)>) -> Vec<(i64, Vec<i64>)> {
+    let first_new = new.first().map_or(i64::MAX, |r| r.0);
+    on_disk.retain(|r| r.0 < first_new);
+    on_disk.append(&mut new);
+    on_disk
+}
+
 /// One minute's aggregate of raw rows: `[n, min0, max0, avg0, min1, …]`, ABSENT where a column had
 /// no value all minute.
 fn rollup_minute(rows: &[(i64, Vec<i64>)], ncols: usize) -> Vec<i64> {
@@ -283,6 +294,7 @@ pub struct Store {
     kinds: HashMap<i64, Kind>,
     raw: HashMap<(i64, i64), Chunk>,
     rollup: HashMap<(i64, i64), Chunk>,
+    /// The chunks of `raw` with samples not saved yet. Reads add them to what's on disk.
     dirty_raw: HashSet<(i64, i64)>,
     seen: HashMap<i64, i64>,
     /// A sighting with no row to write it with: see [`Store::saw`].
@@ -546,11 +558,14 @@ impl Store {
         })?;
         let mut out: Vec<Entity> = rows.collect::<Result<_, _>>()?;
         for e in out.iter_mut() {
-            if let Some(&t) = self.seen.get(&e.id) {
-                e.last_seen = e.last_seen.max(t);
-            }
+            e.last_seen = self.last_seen(e.id, e.last_seen);
         }
         Ok(out)
+    }
+
+    /// When `entity` was last seen, given what is saved of it: a later sighting may not be yet.
+    fn last_seen(&self, entity: i64, saved: i64) -> i64 {
+        self.seen.get(&entity).map_or(saved, |&t| t.max(saved))
     }
 
     fn ncols(&self, entity: i64) -> usize {
@@ -588,33 +603,53 @@ impl Store {
     }
 
     /// Write every touched chunk (and its minute's rollup) in one transaction. Minutes that are
-    /// over (older than `now`'s) are dropped from memory once written.
+    /// over (older than `now`'s) are dropped from memory once written. One that fails (a full disk,
+    /// a locked database) keeps what it couldn't write for the next, up to [`MAX_UNSAVED_ROWS`].
     pub fn flush(&mut self, now: i64) -> rusqlite::Result<()> {
-        self.write_dirty()?;
+        let wrote = self.write_dirty();
+        if wrote.is_err() {
+            self.forget_unsaved_past(MAX_UNSAVED_ROWS);
+        }
         let current_minute = now - now.rem_euclid(MINUTE);
         let current_hour = now - now.rem_euclid(HOUR);
         let dirty = &self.dirty_raw;
         self.raw.retain(|k, _| k.1 >= current_minute || dirty.contains(k));
         self.rollup.retain(|k, _| k.1 >= current_hour);
-        Ok(())
+        wrote
     }
 
-    /// Write every touched chunk without evicting anything from memory.
+    /// Drop the oldest unsaved minutes until at most `max` samples are left unsaved.
+    fn forget_unsaved_past(&mut self, max: usize) {
+        let mut unsaved: Vec<(i64, i64)> = self.dirty_raw.iter().copied().collect();
+        unsaved.sort_unstable_by_key(|k| std::cmp::Reverse(k.1));
+        let (mut kept, mut forgotten) = (0, 0);
+        for key in unsaved {
+            let n = self.raw.get(&key).map_or(0, |c| c.rows.len());
+            if forgotten == 0 && kept + n <= max {
+                kept += n;
+                continue;
+            }
+            forgotten += n;
+            self.dirty_raw.remove(&key);
+            self.raw.remove(&key);
+        }
+        if forgotten > 0 {
+            log::warn!("too many unsaved samples to keep: forgot the oldest {forgotten}");
+        }
+    }
+
+    /// Write every touched chunk without evicting anything from memory. What's unsaved is so until
+    /// the whole of it is committed.
     fn write_dirty(&mut self) -> rusqlite::Result<()> {
         if self.dirty_raw.is_empty() && !self.seen_pending {
             return Ok(());
         }
-        let dirty: Vec<(i64, i64)> = self.dirty_raw.drain().collect();
         let tx = self.db.transaction()?;
-        for key in dirty {
+        for &key in &self.dirty_raw {
             let ncols = self.kinds.get(&key.0).map(|k| k.metrics().len()).unwrap_or(0);
             let chunk = self.raw.get_mut(&key).expect("dirty chunk in memory");
             if !chunk.loaded {
-                let mut on_disk = Self::load(&tx, "raw", key)?;
-                let first_new = chunk.rows.first().map(|r| r.0).unwrap_or(i64::MAX);
-                on_disk.retain(|r| r.0 < first_new);
-                on_disk.append(&mut chunk.rows);
-                chunk.rows = on_disk;
+                chunk.rows = joined(Self::load(&tx, "raw", key)?, std::mem::take(&mut chunk.rows));
                 chunk.loaded = true;
             }
             tx.execute(
@@ -648,6 +683,7 @@ impl Store {
             tx.execute("UPDATE entity SET last_seen=?2 WHERE id=?1 AND last_seen<?2", params![id, ts])?;
         }
         tx.commit()?;
+        self.dirty_raw.clear();
         self.seen_pending = false;
         Ok(())
     }
@@ -671,7 +707,7 @@ impl Store {
     }
 
     fn rows_between(
-        &mut self,
+        &self,
         table: &str,
         entity: i64,
         from: i64,
@@ -711,12 +747,14 @@ impl Store {
         let mut wired = cols.wired.map(|c| band(&mut h, c).avg);
         let at: HashMap<i64, usize> = h.ts.iter().enumerate().map(|(i, &t)| (t, i)).collect();
         let vms: Vec<(i64, String, i64, i64)> = {
-            let mut st = self.db.prepare(
-                "SELECT id, name, first_seen, last_seen FROM entity WHERE kind='vm' AND last_seen >= ?1
-                 ORDER BY name",
-            )?;
-            st.query_map(params![from], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
-                .collect::<Result<_, _>>()?
+            let mut st =
+                self.db.prepare("SELECT id, name, first_seen, last_seen FROM entity WHERE kind='vm' ORDER BY name")?;
+            st.query_map([], |r| {
+                let id = r.get(0)?;
+                Ok((id, r.get(1)?, r.get(2)?, self.last_seen(id, r.get(3)?)))
+            })?
+            .filter(|vm| vm.as_ref().map_or(true, |vm| vm.3 >= from))
+            .collect::<Result<_, _>>()?
         };
         let mut out = Vec::new();
         for (id, name, first_seen, last_seen) in vms {
@@ -774,7 +812,6 @@ impl Store {
         points: usize,
         width: Option<i64>,
     ) -> rusqlite::Result<(Series, i64)> {
-        self.write_dirty()?;
         let ncols = self.ncols(entity);
         let names = self.kinds.get(&entity).map(|k| k.metrics()).unwrap_or(&[]);
         let use_raw = to - from <= RAW_QUERY_SPAN;
@@ -783,12 +820,39 @@ impl Store {
     }
 
     /// An entity's rows in [from, to]: raw samples, else minute rollups (`[n, min, max, avg, …]`).
-    fn rows_for(&mut self, entity: i64, from: i64, to: i64, use_raw: bool) -> rusqlite::Result<Vec<(i64, Vec<i64>)>> {
-        if use_raw {
-            self.rows_between("raw", entity, from, to, MINUTE)
-        } else {
-            self.rows_between("rollup", entity, from, to, HOUR)
+    /// Those not saved yet are added from memory rather than saved first: a chart can be read when
+    /// nothing can be written (a full disk, a locked database).
+    fn rows_for(&self, entity: i64, from: i64, to: i64, use_raw: bool) -> rusqlite::Result<Vec<(i64, Vec<i64>)>> {
+        let (table, span) = if use_raw { ("raw", MINUTE) } else { ("rollup", HOUR) };
+        let mut rows = self.rows_between(table, entity, from, to, span)?;
+        let ncols = self.ncols(entity);
+        for &(e, t0) in &self.dirty_raw {
+            if e != entity || t0 > to || t0 + MINUTE <= from {
+                continue;
+            }
+            // The minute as it will be saved, in place of what is on disk of it.
+            let minute = self.whole_minute((e, t0))?;
+            rows.retain(|r| r.0 < t0 || r.0 >= t0 + MINUTE);
+            if use_raw {
+                rows.extend(minute);
+            } else {
+                rows.push((t0, rollup_minute(&minute, ncols)));
+            }
         }
+        rows.retain(|r| r.0 >= from && r.0 <= to);
+        rows.sort_by_key(|r| r.0);
+        Ok(rows)
+    }
+
+    /// A minute in memory with what is on disk of it: a run that ended within it left its start there.
+    fn whole_minute(&self, key: (i64, i64)) -> rusqlite::Result<Vec<(i64, Vec<i64>)>> {
+        let Some(chunk) = self.raw.get(&key) else {
+            return Ok(Vec::new());
+        };
+        if chunk.loaded {
+            return Ok(chunk.rows.clone());
+        }
+        Ok(joined(Self::load(&self.db, "raw", key)?, chunk.rows.clone()))
     }
 
     /// A compose project in `vm` over [from, to], on [`Store::series`]'s buckets; with `line` (a
@@ -836,7 +900,6 @@ impl Store {
 
     /// Compose containers as one series, on [`Store::series`]'s buckets: `lines` ([`Store::summed_rows`]).
     fn summed_series(&mut self, lines: &[Vec<i64>], from: i64, to: i64, points: usize) -> rusqlite::Result<Series> {
-        self.write_dirty()?;
         let Some(&first) = lines.iter().flatten().next() else {
             return Ok(Series::default());
         };
@@ -893,23 +956,27 @@ impl Store {
         from: i64,
         to: i64,
     ) -> rusqlite::Result<Vec<Vec<i64>>> {
-        self.write_dirty()?;
         let (service, name) = line.unzip();
         let rows = {
             let mut st = self.db.prepare_cached(
-                "SELECT id, coalesce(service, ''), name FROM entity
+                "SELECT id, coalesce(service, ''), name, last_seen FROM entity
                  WHERE kind='container' AND vm=?1 AND project=?2
                    AND (?3 IS NULL OR service=?3) AND (?4 IS NULL OR name=?4)
-                   AND last_seen >= ?5 AND first_seen <= ?6
+                   AND first_seen <= ?5
                  ORDER BY first_seen",
             )?;
-            st.query_map(params![vm, project, service, name, from, to], |r| {
-                Ok((r.get::<_, i64>(0)?, (r.get::<_, String>(1)?, r.get::<_, String>(2)?)))
+            st.query_map(params![vm, project, service, name, to], |r| {
+                let id = r.get::<_, i64>(0)?;
+                let key = (r.get::<_, String>(1)?, r.get::<_, String>(2)?);
+                Ok((id, key, self.last_seen(id, r.get(3)?)))
             })?
             .collect::<Result<Vec<_>, _>>()?
         };
         let mut lines: Vec<((String, String), Vec<i64>)> = Vec::new();
-        for (id, key) in rows {
+        for (id, key, last_seen) in rows {
+            if last_seen < from {
+                continue;
+            }
             // Known as a container even when gone before this run, so its columns are named.
             self.kinds.insert(id, Kind::Container);
             match lines.iter_mut().find(|(k, _)| *k == key) {
@@ -1067,12 +1134,11 @@ impl Store {
         to: i64,
         raw_available_from: i64,
     ) -> rusqlite::Result<HashMap<String, Summary>> {
-        self.write_dirty()?;
         let ncols = self.ncols(entity);
         let names = self.kinds.get(&entity).map(|k| k.metrics()).unwrap_or(&[]);
         let mut out = HashMap::new();
         if from >= raw_available_from {
-            let rows = self.rows_between("raw", entity, from, to, MINUTE)?;
+            let rows = self.rows_for(entity, from, to, true)?;
             for (c, name) in names.iter().enumerate().take(ncols) {
                 let mut vals: Vec<i64> =
                     rows.iter().map(|r| r.1.get(c).copied().unwrap_or(ABSENT)).filter(|&v| v != ABSENT).collect();
@@ -1088,7 +1154,7 @@ impl Store {
                 out.insert(name.to_string(), s);
             }
         } else {
-            let rows = self.rows_between("rollup", entity, from, to, HOUR)?;
+            let rows = self.rows_for(entity, from, to, false)?;
             for (c, name) in names.iter().enumerate().take(ncols) {
                 let (mut min, mut max, mut sum, mut n) = (None::<i64>, None::<i64>, 0i128, 0i128);
                 for (_, v) in &rows {
@@ -1270,6 +1336,151 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A store that can't grow: every save that needs a new page fails, as on a full disk.
+    fn fill_disk(s: &Store) {
+        let pages: i64 = s.db.query_row("PRAGMA page_count", [], |r| r.get(0)).unwrap();
+        s.db.query_row(&format!("PRAGMA max_page_count={pages}"), [], |r| r.get::<_, i64>(0)).unwrap();
+    }
+
+    fn free_disk(s: &Store) {
+        s.db.query_row("PRAGMA max_page_count=1000000", [], |r| r.get::<_, i64>(0)).unwrap();
+    }
+
+    /// A minute of samples, a second apart, that don't pack small.
+    fn noisy_minute(s: &mut Store, entity: i64, m: i64) {
+        let ncols = s.ncols(entity) as i64;
+        for i in 0..60 {
+            let row = (0..ncols).map(|c| ((i + 1) * 7919 * (m + 3) * (c + 5) * 104_729) % 1_000_000_007 * 97).collect();
+            s.ingest(entity, m * MINUTE + i * 1000, row);
+        }
+    }
+
+    /// Minutes from `m` on, until one can't be saved: that one.
+    fn until_full(s: &mut Store, entity: i64, m: i64) -> i64 {
+        fill_disk(s);
+        (m..m + 100)
+            .find(|&m| {
+                noisy_minute(s, entity, m);
+                s.flush((m + 1) * MINUTE).is_err()
+            })
+            .expect("the disk fills")
+    }
+
+    #[test]
+    fn a_save_that_fails_loses_nothing_once_one_works() {
+        let mut s = Store::in_memory().unwrap();
+        let vm = s.entity(Kind::Vm, "a", "a", "a", 0).unwrap();
+        let full = until_full(&mut s, vm, 0);
+        for m in full + 1..full + 4 {
+            noisy_minute(&mut s, vm, m);
+            assert!(s.flush((m + 1) * MINUTE).is_err());
+        }
+        free_disk(&s);
+        s.flush((full + 5) * MINUTE).unwrap();
+        assert!(s.raw.is_empty() && s.dirty_raw.is_empty());
+        let end = (full + 4) * MINUTE;
+        assert_eq!(s.rows_between("raw", vm, 0, end, MINUTE).unwrap().len() as i64, (full + 4) * 60);
+        assert_eq!(s.rows_between("rollup", vm, 0, end, HOUR).unwrap().len() as i64, full + 4);
+    }
+
+    #[test]
+    fn a_chart_is_read_though_nothing_can_be_saved() {
+        let mut s = Store::in_memory().unwrap();
+        let vm = s.entity(Kind::Vm, "a", "a", "a", 0).unwrap();
+        let full = until_full(&mut s, vm, 0);
+        noisy_minute(&mut s, vm, full + 1);
+        let end = (full + 2) * MINUTE;
+        assert_eq!(s.rows_for(vm, 0, end, true).unwrap().len() as i64, (full + 2) * 60);
+        let read =
+            |s: &mut Store| [0, end - 7 * HOUR].map(|from| serde_json::json!(s.series(vm, from, end, 5000).unwrap()));
+        let unsaved = read(&mut s);
+        assert!(s.flush(end).is_err(), "still full");
+        free_disk(&s);
+        s.flush(end).unwrap();
+        assert_eq!(read(&mut s), unsaved);
+    }
+
+    /// What isn't saved yet is read as it will be once it is, whatever asks.
+    #[test]
+    fn unsaved_samples_read_as_saved_ones_do() {
+        let dir = std::env::temp_dir().join(format!("lima-desktop-unsaved-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("metrics.db");
+        let _ = std::fs::remove_file(&path);
+        let start = 100 * HOUR;
+        let ids = |s: &mut Store| {
+            let host = s.entity(Kind::Host, "", "host", "this computer", start).unwrap();
+            let vm = s.entity(Kind::Vm, "a", "a", "a", start).unwrap();
+            let db = ct(s, "a", "1", "shop-db-1", "shop", "db", start);
+            [host, vm, db]
+        };
+        {
+            let mut s = Store::open(&path).unwrap();
+            for e in ids(&mut s) {
+                for i in 0..150 {
+                    let row = vec![i * 1000 + e; s.ncols(e)];
+                    s.ingest(e, start + i * 1000, row);
+                }
+            }
+            s.flush(start + 150_000).unwrap();
+        }
+        // Started again within a minute that is part on disk: the rest of it, and more, in memory.
+        let mut s = Store::open(&path).unwrap();
+        for e in ids(&mut s) {
+            for i in 150..400 {
+                let row = vec![i * 1000 + e; s.ncols(e)];
+                s.ingest(e, start + i * 1000, row);
+            }
+        }
+        let [_, vm, db] = ids(&mut s);
+        let read = |s: &mut Store| {
+            let end = start + 400_000;
+            let mut out = Vec::new();
+            // From the start, from within the minute that is in both, and from after all that is saved.
+            for from in [start, start + 130_000, start + 200_000, end - 7 * HOUR] {
+                for e in [vm, db] {
+                    out.push(serde_json::json!(s.series(e, from, end, 5000).unwrap()));
+                    out.push(serde_json::json!(s.summary(e, from, end, 0).unwrap()));
+                }
+                out.push(serde_json::json!(s.compose_series("a", "shop", None, from, end, 5000).unwrap()));
+                out.push(serde_json::json!(
+                    s.compose_series("a", "shop", Some(("db", "shop-db-1")), from, end, 5000).unwrap()
+                ));
+                out.push(serde_json::json!(s.stack("mem", from, end, 500).unwrap()));
+            }
+            out
+        };
+        // Another program's lock on it is no matter, as reading saves nothing.
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        s.db.busy_timeout(std::time::Duration::ZERO).unwrap();
+        let before = read(&mut s);
+        assert!(s.flush(start + 400_000).is_err(), "locked");
+        other.execute_batch("ROLLBACK").unwrap();
+        assert!(!s.dirty_raw.is_empty(), "reading saves nothing");
+        s.flush(start + 400_000).unwrap();
+        let after = read(&mut s);
+        for (i, (b, a)) in before.iter().zip(&after).enumerate() {
+            assert_eq!(b, a, "read {i}");
+        }
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_cant_be_saved_is_kept_up_to_a_limit_the_oldest_going_first() {
+        let mut s = Store::in_memory().unwrap();
+        let vm = s.entity(Kind::Vm, "a", "a", "a", 0).unwrap();
+        for m in 0..10 {
+            noisy_minute(&mut s, vm, m);
+        }
+        s.forget_unsaved_past(200);
+        let mut left: Vec<i64> = s.dirty_raw.iter().map(|k| k.1 / MINUTE).collect();
+        left.sort_unstable();
+        assert_eq!(left, [7, 8, 9]);
+        assert_eq!(s.raw.len(), 3);
+    }
 
     #[test]
     fn codec_round_trips_including_absent_and_extremes() {
