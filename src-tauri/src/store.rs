@@ -352,7 +352,9 @@ struct Known {
 /// Rename the damaged history at `path` out of the way, and SQLite's files beside it: left there,
 /// they'd be read as the new one's. What it's kept as.
 fn set_aside(path: &Path, now: i64) -> std::io::Result<PathBuf> {
-    let day = chrono::DateTime::from_timestamp_millis(now).map_or_else(String::new, |t| t.date_naive().to_string());
+    // By the day here, as the app says when.
+    let day = chrono::DateTime::from_timestamp_millis(now)
+        .map_or_else(String::new, |t| t.with_timezone(&chrono::Local).date_naive().to_string());
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     let kept = (1..)
         .map(|n| if n == 1 { String::new() } else { format!("-{n}") })
@@ -2336,11 +2338,17 @@ mod tests {
     /// 27 Dec 2026, 12:00 UTC.
     const NOON: i64 = 1_798_372_800_000;
 
+    /// What a history set aside at [`NOON`] is called, by the day it is then where the tests run.
+    fn aside(nth: &str) -> String {
+        let day = chrono::DateTime::from_timestamp_millis(NOON).unwrap().with_timezone(&chrono::Local).date_naive();
+        format!("metrics-damaged-{day}{nth}.db")
+    }
+
     #[test]
     fn a_damaged_history_is_set_aside_as_it_is_and_a_new_one_started() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("metrics.db");
-        for (nth, name) in ["metrics-damaged-2026-12-27.db", "metrics-damaged-2026-12-27-2.db"].iter().enumerate() {
+        for (nth, name) in [aside(""), aside("-2")].iter().enumerate() {
             let was = format!("not a database {nth} ").repeat(1000);
             std::fs::write(&path, &was).unwrap();
             let mut s = Store::open_or_keep(&path, NOON).unwrap();
@@ -2387,7 +2395,7 @@ mod tests {
         s.flush(NOON + 30_000).unwrap();
         assert_eq!(s.unsaved(), None);
         assert_eq!(s.started_again().unwrap().at, NOON + 30_000);
-        assert_eq!(kept_beside(&path)[0], "metrics-damaged-2026-12-27.db");
+        assert_eq!(kept_beside(&path)[0], aside(""));
 
         // What this run had measured is in the new one, under the ids given out.
         s.ingest(web, NOON + 31_000, ct_row(6));
@@ -2415,7 +2423,7 @@ mod tests {
             std::fs::write(dir.path().join(format!("metrics.db{end}")), end).unwrap();
         }
         let kept = set_aside(&path, NOON).unwrap();
-        assert_eq!(kept, dir.path().join("metrics-damaged-2026-12-27.db"));
+        assert_eq!(kept, dir.path().join(aside("")));
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 3);
         for end in ["", "-wal", "-shm"] {
             assert_eq!(std::fs::read_to_string(format!("{}{end}", kept.display())).unwrap(), end);
