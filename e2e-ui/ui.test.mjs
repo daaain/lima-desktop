@@ -63,6 +63,14 @@ async function settingsCome(page, ok, timeout = 3000) {
  * none as '' (`innerText`): on a slow machine, that's what a test reads if it doesn't wait. */
 const still = (page) => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running'));
 
+/** Waits for a control in a detail just opened, and for the detail to have unfolded: at its end what's
+ * in it moves, and a click at that very moment is let go of beside what it pressed, so isn't one. */
+const unfolded = async (page, control) => {
+  await control.waitFor();
+  await still(page);
+  return control;
+};
+
 /** Waits until each VM's volumes are measured (all at once, in one answer, so one drawn is enough; a test's own
  * may have no size) and their lines at rest. A measurement that lands while a line is
  * pressed puts a bar where the mouse went down on "not measured", and the browser then makes no click of it. */
@@ -1914,7 +1922,7 @@ test("A folder whose listing can't be drawn says so under its path, which still 
   await volumesMeasured(page);
   await page.locator('.line', { has: page.locator('.name', { hasText: /^atlas_pgdata$/ }) }).first().click();
   const detail = page.locator('section.detail');
-  await detail.getByRole('button', { name: 'base/' }).click();
+  await (await unfolded(page, detail.getByRole('button', { name: 'base/' }))).click();
   await detail.locator('.failed').waitFor();
   assert.equal(await detail.locator('.failed').innerText(), "Something in this folder couldn't be drawn.");
   assert.match(await detail.locator('nav.path').innerText(), /atlas_pgdata\s*\/\s*base/);
@@ -2843,7 +2851,7 @@ test("Every page runs under the app's Content Security Policy, which refuses an 
     await visit('/volumes', async (page) => {
       await volumesMeasured(page);
       await page.locator('.line', { has: page.locator('.name', { hasText: /^atlas_pgdata$/ }) }).first().click();
-      await page.locator('section.detail').getByRole('button', { name: 'postgresql.conf' }).click();
+      await (await unfolded(page, page.locator('section.detail').getByRole('button', { name: 'postgresql.conf' }))).click();
       await page.locator('section.detail pre').waitFor();
     });
     await visit('/images', (page) => page.locator('.line').first().waitFor());
@@ -3941,7 +3949,7 @@ test("A container's log and a volume's file are named regions the keyboard reach
   await volumesMeasured(vol.page);
   await vol.page.locator('.line', { has: vol.page.locator('.name', { hasText: /^atlas_pgdata$/ }) }).first().click();
   const files = vol.page.locator('section.detail');
-  await files.getByRole('button', { name: 'postgresql.conf' }).click();
+  await (await unfolded(vol.page, files.getByRole('button', { name: 'postgresql.conf' }))).click();
   const file = files.getByRole('region', { name: 'postgresql.conf' });
   await file.waitFor();
   assert.equal(await file.getAttribute('tabindex'), '0');
