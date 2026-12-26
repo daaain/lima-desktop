@@ -1,6 +1,6 @@
 // The words and small drawings of the UI (docs/design/ui.md): how full something is, said in
 // quarters; who is past three quarters; and a series turned into columns, and a moment of it read out.
-import type { Band, Latest, Series, Summary, VmLive } from './api';
+import type { Band, Latest, Series, Summary, Unsaved, UnsavedWhy, VmLive } from './api';
 import type { Hint } from './rightsize';
 import { bytes, cores, MiB, permille, uptime } from './format';
 import type { RichTip, TipRow } from './richTip';
@@ -912,4 +912,26 @@ export function restartNote(vmType: string | undefined, hostRss: number | undefi
   const spare = hostRss - needed;
   if (hostRss < RESTART_FACTOR * needed || spare < RESTART_SPARE) return '';
   return `${bytes(spare)} more than it needs: restart to free it`;
+}
+
+const UNSAVED_WHY: Record<UnsavedWhy, string> = {
+  diskFull: 'the disk is full',
+  locked: 'another program has its file locked',
+  notWritable: "its file can't be written to",
+  damaged: 'its file is damaged',
+  other: '',
+};
+
+/** That the history can't be saved: `what`, since when and why; and `risk`, what quitting now would lose. */
+export function unsavedSaid(u: Unsaved, now: number): { what: string; risk: string } {
+  const time = clock(u.since, Infinity);
+  const since = day(u.since) === day(now) ? time : `${day(u.since)} at ${time}`;
+  const why = UNSAVED_WHY[u.why];
+  const risk = u.dropped
+    ? "only the latest of what's been measured since still fits in memory, and it's lost if the app quits."
+    : "what's been measured since is only in memory, and lost if the app quits.";
+  return {
+    what: `History hasn't been saved since ${since}${why && `: ${why}`}.`,
+    risk: u.why === 'diskFull' ? `Free some space: ${risk}` : risk[0].toUpperCase() + risk.slice(1),
+  };
 }

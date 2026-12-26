@@ -63,6 +63,14 @@ async function settingsCome(page, ok, timeout = 3000) {
  * none as '' (`innerText`): on a slow machine, that's what a test reads if it doesn't wait. */
 const still = (page) => page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running'));
 
+/** Waits for a control in a detail just opened, and for the detail to have unfolded: at its end what's
+ * in it moves, and a click at that very moment is let go of beside what it pressed, so isn't one. */
+const unfolded = async (page, control) => {
+  await control.waitFor();
+  await still(page);
+  return control;
+};
+
 /** Waits until each VM's volumes are measured (all at once, in one answer, so one drawn is enough; a test's own
  * may have no size) and their lines at rest. A measurement that lands while a line is
  * pressed puts a bar where the mouse went down on "not measured", and the browser then makes no click of it. */
@@ -1914,7 +1922,7 @@ test("A folder whose listing can't be drawn says so under its path, which still 
   await volumesMeasured(page);
   await page.locator('.line', { has: page.locator('.name', { hasText: /^atlas_pgdata$/ }) }).first().click();
   const detail = page.locator('section.detail');
-  await detail.getByRole('button', { name: 'base/' }).click();
+  await (await unfolded(page, detail.getByRole('button', { name: 'base/' }))).click();
   await detail.locator('.failed').waitFor();
   assert.equal(await detail.locator('.failed').innerText(), "Something in this folder couldn't be drawn.");
   assert.match(await detail.locator('nav.path').innerText(), /atlas_pgdata\s*\/\s*base/);
@@ -2843,7 +2851,7 @@ test("Every page runs under the app's Content Security Policy, which refuses an 
     await visit('/volumes', async (page) => {
       await volumesMeasured(page);
       await page.locator('.line', { has: page.locator('.name', { hasText: /^atlas_pgdata$/ }) }).first().click();
-      await page.locator('section.detail').getByRole('button', { name: 'postgresql.conf' }).click();
+      await (await unfolded(page, page.locator('section.detail').getByRole('button', { name: 'postgresql.conf' }))).click();
       await page.locator('section.detail pre').waitFor();
     });
     await visit('/images', (page) => page.locator('.line').first().waitFor());
@@ -3743,9 +3751,9 @@ test('The first Tab stop skips the masthead, on every page of the main window an
 });
 
 test("Walking a list backwards with the keyboard never leaves the focus under its VM's heading, pinned at the top", async () => {
-  for (const path of ['/containers', '/images', '/volumes']) {
+  for (const [path, init] of [['/containers'], ['/images'], ['/volumes'], ['/containers', UNSAVED]]) {
     // Narrow enough for a heading's sentence to take two lines.
-    const { page, errors, close } = await open(path, { width: 960, height: 600 });
+    const { page, errors, close } = await open(path, { width: 960, height: 600, init });
     await page.locator('.line').first().waitFor();
     if (path !== '/containers') await page.getByRole('button', { name: 'Measure again' }).waitFor();
     // With a detail open, as its controls pass under the heading too.
@@ -3772,6 +3780,81 @@ test("Walking a list backwards with the keyboard never leaves the focus under it
     }
     assert.ok(stops > 20, `${path}: walked ${stops} stops`);
     assert.deepEqual(under, [], path);
+    assert.deepEqual(errors, []);
+    await close();
+  }
+});
+
+const UNSAVED = `window.__fakeUnsaved = { since: ${NOW.getTime() - 25 * 60_000}, why: 'diskFull', dropped: false };`;
+
+test("While the history can't be saved, every page says so across its top, wherever it's scrolled to, until it can", async () => {
+  for (const dark of [false, true]) {
+    const { page, errors, close } = await open('/containers', { dark, height: 700, init: UNSAVED });
+    const bar = page.getByRole('alert');
+    await bar.getByText(/^History hasn't been saved since \d\d:\d\d: the disk is full\.$/).waitFor();
+    await page.locator('.line').first().waitFor();
+    await still(page);
+    await page.screenshot({ path: join(shots, `history-unsaved${dark ? '-dark' : ''}.png`), animations: 'disabled' });
+    // Scrolled, it's still at the very top, with the VM's pinned heading under it, not behind it.
+    await page.evaluate(() => window.scrollTo(0, 1000));
+    await page.waitForFunction(() => window.scrollY > 900);
+    const at = await page.evaluate(() => {
+      const box = (el) => el.getBoundingClientRect();
+      const bar = box(document.querySelector('[role="alert"]'));
+      // The VM whose lines are passing under it.
+      const passing = [...document.querySelectorAll('.lines section')].find((s) => box(s).top < 0 && box(s).bottom > 300);
+      return { top: bar.top, left: bar.left, right: innerWidth - bar.right, gap: box(passing.querySelector('.vm-head')).top - bar.bottom };
+    });
+    assert.equal(at.top, 0);
+    assert.equal(at.left, 0);
+    assert.ok(at.right < 20, 'the whole width, but for the scrollbar');
+    assert.ok(Math.abs(at.gap) < 1, `the pinned heading is ${at.gap} px under it`);
+    await page.screenshot({ path: join(shots, `history-unsaved-scrolled${dark ? '-dark' : ''}.png`), animations: 'disabled' });
+    // Nothing on it to put it away with, and it's on the pages with no history too.
+    assert.equal(await bar.getByRole('button').count(), 0);
+    for (const name of ['Images', 'Settings', 'VMs']) {
+      await page.getByRole('link', { name, exact: true }).click();
+      await page.waitForFunction((n) => document.querySelector('nav [aria-current="page"]')?.textContent === n, name);
+      assert.equal(await bar.count(), 1, name);
+    }
+    await page.evaluate(() => (window.__fakeUnsaved = null));
+    await bar.waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--notice')), '');
+    assert.deepEqual(errors, []);
+    await close();
+  }
+});
+
+test("A log's full window, which covers the page, says too that the history can't be saved", async () => {
+  const { page, errors, close } = await open('/containers', { init: UNSAVED });
+  await openLog(page, /^frontend/);
+  await page.getByRole('button', { name: 'Full window' }).click();
+  const win = page.getByRole('dialog', { name: /frontend-1's log$/ });
+  const bar = win.getByText(/^History hasn't been saved since/);
+  await bar.waitFor();
+  const box = await win.locator('.unsaved').boundingBox();
+  assert.deepEqual([box.x, box.y, box.width], [0, 0, 1320]);
+  await page.screenshot({ path: join(shots, 'history-unsaved-log.png'), animations: 'disabled' });
+  await page.keyboard.press('Escape');
+  await win.waitFor({ state: 'hidden' });
+  assert.equal(await page.locator('.unsaved').count(), 1);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test("The popover says too that the history can't be saved, above everything, and gets the room for it", async () => {
+  for (const dark of [false, true]) {
+    const { page, errors, close } = await open('/menubar?tab=mem', { dark, width: 396, height: 700 });
+    await page.locator('.legend .row[data-vm]').first().waitFor();
+    const height = () => page.evaluate(() => document.querySelector('.popover').getBoundingClientRect().height);
+    const was = await height();
+    assert.equal(await page.getByRole('alert').count(), 0);
+    await page.evaluate(UNSAVED);
+    const bar = page.getByRole('alert');
+    await bar.waitFor();
+    assert.ok((await height()) > was + 20);
+    assert.ok(await page.evaluate(() => document.querySelector('[role="alert"]').getBoundingClientRect().bottom <= document.querySelector('[role="tablist"]').getBoundingClientRect().top));
+    await page.screenshot({ path: join(shots, `history-unsaved-popover${dark ? '-dark' : ''}.png`), animations: 'disabled' });
     assert.deepEqual(errors, []);
     await close();
   }
@@ -3866,7 +3949,7 @@ test("A container's log and a volume's file are named regions the keyboard reach
   await volumesMeasured(vol.page);
   await vol.page.locator('.line', { has: vol.page.locator('.name', { hasText: /^atlas_pgdata$/ }) }).first().click();
   const files = vol.page.locator('section.detail');
-  await files.getByRole('button', { name: 'postgresql.conf' }).click();
+  await (await unfolded(vol.page, files.getByRole('button', { name: 'postgresql.conf' }))).click();
   const file = files.getByRole('region', { name: 'postgresql.conf' });
   await file.waitFor();
   assert.equal(await file.getAttribute('tabindex'), '0');
