@@ -153,11 +153,13 @@ export interface Host {
 
 export type UnsavedWhy = 'diskFull' | 'locked' | 'notWritable' | 'damaged' | 'other';
 
-/** The history can't be saved: `since` when (ms), and whether some of what was measured since is lost already. */
+/** The history can't be saved: `since` when (ms), and whether some of what was measured since is lost already.
+ * `closed`: its file couldn't be opened, so what was recorded before can't be shown either. */
 export interface Unsaved {
   since: number;
   why: UnsavedWhy;
   dropped: boolean;
+  closed: boolean;
 }
 
 export interface Snapshot {

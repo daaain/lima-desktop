@@ -3938,13 +3938,13 @@ test("Walking a list backwards with the keyboard never leaves the focus under it
   }
 });
 
-const UNSAVED = `window.__fakeUnsaved = { since: ${NOW.getTime() - 25 * 60_000}, why: 'diskFull', dropped: false };`;
+const UNSAVED = `window.__fakeUnsaved = { since: ${NOW.getTime() - 25 * 60_000}, why: 'diskFull', dropped: false, closed: false };`;
 
 test("While the history can't be saved, every page says so across its top, wherever it's scrolled to, until it can", async () => {
   for (const dark of [false, true]) {
     const { page, errors, close } = await open('/containers', { dark, height: 700, init: UNSAVED });
     const bar = page.getByRole('alert');
-    await bar.getByText(/^History hasn't been saved since \d\d:\d\d: the disk is full\.$/).waitFor();
+    await bar.getByText(/^The disk is full, so readings since \d\d:\d\d aren't being saved\.$/).waitFor();
     await page.locator('.line').first().waitFor();
     await still(page);
     await page.screenshot({ path: join(shots, `history-unsaved${dark ? '-dark' : ''}.png`), animations: 'disabled' });
@@ -3983,7 +3983,7 @@ test("A log's full window, which covers the page, says too that the history can'
   await openLog(page, /^frontend/);
   await page.getByRole('button', { name: 'Full window' }).click();
   const win = page.getByRole('dialog', { name: /frontend-1's log$/ });
-  const bar = win.getByText(/^History hasn't been saved since/);
+  const bar = win.getByText(/^The disk is full, so readings since/);
   await bar.waitFor();
   const box = await win.locator('.unsaved').boundingBox();
   assert.deepEqual([box.x, box.y, box.width], [0, 0, 1320]);

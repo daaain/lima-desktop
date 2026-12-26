@@ -214,7 +214,7 @@ fn used_of(available: u64, total: u64) -> Option<(u64, u64)> {
 /// (available, total) bytes as `statvfs` counts them: available to an unprivileged process.
 // statvfs's field types differ between platforms (u32 block counts on macOS, u64 on Linux).
 #[allow(clippy::unnecessary_cast)]
-fn statvfs(path: &Path) -> Option<(u64, u64)> {
+pub(crate) fn statvfs(path: &Path) -> Option<(u64, u64)> {
     use std::os::unix::ffi::OsStrExt;
     let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
     let mut st = std::mem::MaybeUninit::<libc::statvfs>::zeroed();
