@@ -334,8 +334,7 @@ impl Why {
     /// Why the history at `path` couldn't be opened. SQLite needs room beside the file to open it
     /// (for its shared memory), and without any only says it can't.
     fn not_opened(e: &rusqlite::Error, path: &Path) -> Why {
-        let free = path.parent().and_then(crate::host_use::statvfs).map(|(available, _)| available);
-        Why::from(e).with_free(free)
+        Why::from(e).with_free(room_for(path))
     }
 
     /// With this much room free, if that's known.
@@ -345,6 +344,11 @@ impl Why {
             why => why,
         }
     }
+}
+
+/// The room free where `path` is, or will be: the nearest folder there is may be some way up.
+fn room_for(path: &Path) -> Option<u64> {
+    path.ancestors().skip(1).find_map(crate::host_use::statvfs).map(|(available, _)| available)
 }
 
 /// The table an entity's row is in: one that couldn't be saved yet has an id below 0.
@@ -530,7 +534,7 @@ impl Store {
     /// The history at `path`, or where it can't be opened (a full disk), one in memory that joins it
     /// at the first flush that can open it. Everything in that one counts as not saved.
     pub fn open_or_keep(path: &Path, now: i64) -> rusqlite::Result<Store> {
-        let e = match Self::open(path) {
+        let e = match Self::open_in_folder(path) {
             Ok(store) => return Ok(store),
             Err(e) => e,
         };
@@ -543,19 +547,33 @@ impl Store {
         Ok(store)
     }
 
+    /// [`Store::open`], making the folder it goes in, which SQLite doesn't. Where that can't be made,
+    /// the file can't be opened, which says so.
+    fn open_in_folder(path: &Path) -> rusqlite::Result<Store> {
+        if let Some(folder) = path.parent()
+            && let Err(e) = std::fs::create_dir_all(folder)
+        {
+            log::error!("making {}: {e}", folder.display());
+        }
+        Self::open(path)
+    }
+
     /// Open the file that couldn't be, and carry on in it with what's in memory: the entities, all
     /// still unsaved ([`Store::entity`]), are saved with their readings by the flush this is part of.
     fn open_closed(&mut self) -> rusqlite::Result<()> {
         let Some(path) = &self.closed else {
             return Ok(());
         };
-        let mut file = Self::open(path)?;
+        let mut file = Self::open_in_folder(path)?;
         let kills: Vec<OomEvent> =
             self.oom_events(None, i64::MIN, i64::MAX, i64::MAX as usize)?.into_iter().map(|r| r.event).collect();
-        file.add_oom_events(&kills)?;
+        // All or none: a stall going on that was left in the file would be closed at the next try.
+        let tx = file.db.transaction()?;
+        Self::insert_oom_events(&tx, &kills)?;
         for r in self.stalls(None, i64::MIN, i64::MAX, i64::MAX as usize)? {
-            file.add_stall(&r.stall)?;
+            Self::insert_stall(&tx, &r.stall)?;
         }
+        tx.commit()?;
         {
             let mut from = self.db.prepare(
                 "SELECT id, kind, vm, key, name, first_seen, last_seen, project, service FROM entity_unsaved",
@@ -1459,9 +1477,15 @@ impl Store {
     /// Record OOM kills, skipping any already recorded. Returns how many were new.
     pub fn add_oom_events(&mut self, events: &[OomEvent]) -> rusqlite::Result<usize> {
         let tx = self.db.transaction()?;
+        let added = Self::insert_oom_events(&tx, events)?;
+        tx.commit()?;
+        Ok(added)
+    }
+
+    fn insert_oom_events(db: &Connection, events: &[OomEvent]) -> rusqlite::Result<usize> {
         let mut added = 0;
         {
-            let mut st = tx.prepare_cached(
+            let mut st = db.prepare_cached(
                 "INSERT OR IGNORE INTO oom_event(vm, key, ts, source, oom_constraint, container_id,
                    cgroup, process, pid, mem_limit, anon_rss, detail)
                  VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)",
@@ -1483,7 +1507,6 @@ impl Store {
                 ])?;
             }
         }
-        tx.commit()?;
         Ok(added)
     }
 
@@ -1523,7 +1546,11 @@ impl Store {
 
     /// Record a stall as it begins.
     pub fn add_stall(&mut self, s: &Stall) -> rusqlite::Result<()> {
-        self.db.execute(
+        Self::insert_stall(&self.db, s)
+    }
+
+    fn insert_stall(db: &Connection, s: &Stall) -> rusqlite::Result<()> {
+        db.execute(
             "INSERT OR IGNORE INTO vm_stall(vm, start, end_ts, end_reason, mem_used, mem_total,
                psi_mem_some, psi_mem_full, container_id, container_mem)
              VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
@@ -1990,6 +2017,53 @@ mod tests {
         assert_eq!(Why::NotWritable.with_free(None), Why::NotWritable);
         assert_eq!(Why::Damaged.with_free(Some(0)), Why::Damaged);
         assert_eq!(Why::Locked.with_free(Some(0)), Why::Locked);
+    }
+
+    #[test]
+    fn a_history_whose_folder_couldnt_be_made_opens_once_it_can() {
+        let dir = tempfile::tempdir().unwrap();
+        // A file where the folder is to go.
+        let folder = dir.path().join("data");
+        std::fs::write(&folder, "").unwrap();
+        let path = folder.join("in").join("m.db");
+        let mut s = Store::open_or_keep(&path, 0).unwrap();
+        assert!(s.unsaved().unwrap().closed);
+        let vm = s.entity(Kind::Vm, "a", "a", "a", 0).unwrap();
+        s.ingest(vm, 1000, vm_row(1));
+        std::fs::remove_file(&folder).unwrap();
+        s.flush(10_000).unwrap();
+        assert_eq!(s.unsaved(), None);
+        drop(s);
+        assert_eq!(Store::open(&path).unwrap().entities(None).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn room_is_looked_for_where_the_folder_would_be() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(room_for(&dir.path().join("not").join("made").join("m.db")).is_some_and(|b| b > 0));
+    }
+
+    #[test]
+    fn joining_the_file_part_way_leaves_nothing_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("m.db");
+        std::fs::create_dir(&path).unwrap();
+        let mut s = Store::open_or_keep(&path, 0).unwrap();
+        s.add_oom_events(&[kill("a", 1000, 7, None)]).unwrap();
+        s.add_stall(&stall("a", 1000)).unwrap();
+        std::fs::remove_dir(&path).unwrap();
+        // The stalls can't be written.
+        let file = Store::open(&path).unwrap();
+        file.db
+            .execute_batch("CREATE TRIGGER no BEFORE INSERT ON vm_stall BEGIN SELECT RAISE(ABORT, 'no'); END")
+            .unwrap();
+        s.flush(10_000).unwrap_err();
+        assert!(s.unsaved().unwrap().closed);
+        assert!(file.oom_events(None, 0, MINUTE, 10).unwrap().is_empty());
+        file.db.execute_batch("DROP TRIGGER no").unwrap();
+        s.flush(20_000).unwrap();
+        assert_eq!(file.oom_events(None, 0, MINUTE, 10).unwrap().len(), 1);
+        assert_eq!(file.stalls(None, 0, MINUTE, 10).unwrap().len(), 1);
     }
 
     #[test]
