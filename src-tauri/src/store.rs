@@ -324,6 +324,11 @@ impl From<&rusqlite::Error> for Why {
     }
 }
 
+/// The table an entity's row is in: one that couldn't be saved yet has an id below 0.
+fn table_of(entity: i64) -> &'static str {
+    if entity < 0 { "entity_unsaved" } else { "entity" }
+}
+
 pub struct Store {
     db: Connection,
     kinds: HashMap<i64, Kind>,
@@ -332,8 +337,13 @@ pub struct Store {
     /// The chunks of `raw` with samples not saved yet. Reads add them to what's on disk.
     dirty_raw: HashSet<(i64, i64)>,
     seen: HashMap<i64, i64>,
-    /// A sighting with no row to write it with: see [`Store::saw`].
+    /// A sighting with no row to write it with ([`Store::saw`]), or an entity that couldn't be
+    /// saved as it was first seen ([`Store::entity`]).
     seen_pending: bool,
+    /// The ids (below 0) of entities that couldn't be saved at first, and what each was saved as
+    /// since. Whoever was given one goes on using it for as long as the app runs.
+    saved_as: HashMap<i64, i64>,
+    last_unsaved_id: i64,
     /// When a flush last worked, and the ones that have failed since, how many.
     saved_at: Option<i64>,
     failing: Option<(Unsaved, u32)>,
@@ -531,6 +541,19 @@ impl Store {
         // Compose labels, so a removed container still reads as its project's service.
         add_column(&db, "entity", "project", "TEXT")?;
         add_column(&db, "entity", "service", "TEXT")?;
+        // Entities first seen while nothing can be saved, in this connection's memory until they
+        // can be ([`Store::entity`]); `entity_all` has them with the saved ones.
+        db.execute_batch(
+            "PRAGMA temp_store=MEMORY;
+             CREATE TEMP TABLE IF NOT EXISTS entity_unsaved(
+               id INTEGER PRIMARY KEY, kind TEXT NOT NULL, vm TEXT NOT NULL, key TEXT NOT NULL,
+               name TEXT NOT NULL, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL,
+               project TEXT, service TEXT, UNIQUE(kind, vm, key));
+             CREATE TEMP VIEW IF NOT EXISTS entity_all AS
+               SELECT id, kind, vm, key, name, first_seen, last_seen, project, service FROM entity
+               UNION ALL
+               SELECT id, kind, vm, key, name, first_seen, last_seen, project, service FROM entity_unsaved;",
+        )?;
         let mut kinds = HashMap::new();
         {
             let mut st = db.prepare("SELECT id, kind FROM entity")?;
@@ -548,41 +571,78 @@ impl Store {
             dirty_raw: HashSet::new(),
             seen: HashMap::new(),
             seen_pending: false,
+            saved_as: HashMap::new(),
+            last_unsaved_id: 0,
             saved_at: None,
             failing: None,
         })
     }
 
-    /// The id for (kind, vm, key), creating it; `name` is kept current.
+    /// The id for (kind, vm, key), creating it; `name` is kept current. One that can't be saved (a
+    /// full disk, a locked database) is kept in memory, with an id below 0, and saved with the next
+    /// flush that works, so what's measured of it meanwhile isn't lost.
     pub fn entity(&mut self, kind: Kind, vm: &str, key: &str, name: &str, now: i64) -> rusqlite::Result<i64> {
-        let id: Option<i64> = self
+        // One not saved yet comes first: its readings are under that id until they are.
+        let known: Option<(i64, String)> = self
             .db
-            .query_row(
-                "SELECT id FROM entity WHERE kind=?1 AND vm=?2 AND key=?3",
-                params![kind.as_str(), vm, key],
-                |r| r.get(0),
-            )
+            .prepare_cached("SELECT id, name FROM entity_all WHERE kind=?1 AND vm=?2 AND key=?3 ORDER BY id LIMIT 1")?
+            .query_row(params![kind.as_str(), vm, key], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?;
-        let id = match id {
-            Some(id) => {
-                self.db.execute("UPDATE entity SET name=?2 WHERE id=?1 AND name<>?2", params![id, name])?;
+        let id = match known {
+            Some((id, was)) => {
+                // Only a new name is written: finding one that's known takes no lock.
+                if was != name
+                    && let Err(e) =
+                        self.db.execute(&format!("UPDATE {} SET name=?2 WHERE id=?1", table_of(id)), params![id, name])
+                {
+                    log::warn!("renaming {was} to {name}: {e}");
+                }
                 id
             }
             None => {
-                self.db.execute(
-                    "INSERT INTO entity(kind, vm, key, name, first_seen, last_seen) VALUES (?1,?2,?3,?4,?5,?5)",
-                    params![kind.as_str(), vm, key, name, now],
-                )?;
-                self.db.last_insert_rowid()
+                let add = |table: &str, id: Option<i64>| {
+                    self.db.execute(
+                        &format!(
+                            "INSERT INTO {table}(id, kind, vm, key, name, first_seen, last_seen)
+                             VALUES (?1,?2,?3,?4,?5,?6,?6)"
+                        ),
+                        params![id, kind.as_str(), vm, key, name, now],
+                    )
+                };
+                // Not tried where the last save failed: each try could wait seconds for a lock.
+                let saved =
+                    if self.failing.is_some() || self.entities_wait() { None } else { Some(add("entity", None)) };
+                if let Some(Ok(_)) = saved {
+                    self.db.last_insert_rowid()
+                } else {
+                    let id = self.last_unsaved_id - 1;
+                    add("entity_unsaved", Some(id))?;
+                    if let Some(Err(e)) = saved {
+                        log::warn!("{name}, first seen now, is kept in memory until it can be saved: {e}");
+                    }
+                    self.last_unsaved_id = id;
+                    self.seen_pending = true;
+                    id
+                }
             }
         };
         self.kinds.insert(id, kind);
         Ok(id)
     }
 
+    /// Whether any entity is still to be saved: they all are at once.
+    fn entities_wait(&self) -> bool {
+        self.last_unsaved_id < 0 && !self.saved_as.contains_key(&self.last_unsaved_id)
+    }
+
+    /// The id `entity` has now: what it was saved as, if it couldn't be at first.
+    fn current(&self, entity: i64) -> i64 {
+        self.saved_as.get(&entity).copied().unwrap_or(entity)
+    }
+
     pub fn entities(&self, vm: Option<&str>) -> rusqlite::Result<Vec<Entity>> {
         let mut st = self.db.prepare(
-            "SELECT id, kind, vm, key, name, first_seen, last_seen FROM entity
+            "SELECT id, kind, vm, key, name, first_seen, last_seen FROM entity_all
              WHERE ?1 IS NULL OR vm = ?1 ORDER BY kind, vm, name",
         )?;
         let rows = st.query_map(params![vm], |r| {
@@ -614,6 +674,7 @@ impl Store {
 
     /// Record one sample. `values` follows `Kind::metrics()` order.
     pub fn ingest(&mut self, entity: i64, ts: i64, values: Vec<i64>) {
+        let entity = self.current(entity);
         let t0 = ts - ts.rem_euclid(MINUTE);
         let chunk = self.raw.entry((entity, t0)).or_default();
         // Out-of-order or duplicate timestamps (a clock step back) are dropped, not reordered.
@@ -628,7 +689,7 @@ impl Store {
     /// `entity` was there at `ts`, though nothing was measured of it (a stopped VM between its
     /// saved minutes): its `last_seen`, written with the next flush.
     pub fn saw(&mut self, entity: i64, ts: i64) {
-        let last = self.seen.entry(entity).or_insert(ts);
+        let last = self.seen.entry(self.current(entity)).or_insert(ts);
         *last = (*last).max(ts);
         self.seen_pending = true;
     }
@@ -699,17 +760,21 @@ impl Store {
             return Ok(());
         }
         let tx = self.db.transaction()?;
+        let saved = Self::save_entities(&tx)?;
+        // On disk under the id it's saved as; in memory under the one it had until all is committed.
+        let on_disk = |entity: i64| saved.get(&entity).copied().unwrap_or(entity);
         for &key in &self.dirty_raw {
+            let id = on_disk(key.0);
             let ncols = self.kinds.get(&key.0).map(|k| k.metrics().len()).unwrap_or(0);
             let chunk = self.raw.get_mut(&key).expect("dirty chunk in memory");
             if !chunk.loaded {
-                chunk.rows = joined(Self::load(&tx, "raw", key)?, std::mem::take(&mut chunk.rows));
+                chunk.rows = joined(Self::load(&tx, "raw", (id, key.1))?, std::mem::take(&mut chunk.rows));
                 chunk.loaded = true;
             }
             tx.execute(
                 "INSERT INTO raw(entity, t0, blob) VALUES (?1,?2,?3)
                  ON CONFLICT(entity, t0) DO UPDATE SET blob=excluded.blob",
-                params![key.0, key.1, encode(&chunk.rows, ncols)],
+                params![id, key.1, encode(&chunk.rows, ncols)],
             )?;
             // The minute's rollup row, inside its hour chunk.
             let agg = rollup_minute(&chunk.rows, ncols);
@@ -717,7 +782,7 @@ impl Store {
             let rkey = (key.0, hour);
             let rchunk = self.rollup.entry(rkey).or_default();
             if !rchunk.loaded {
-                rchunk.rows = Self::load(&tx, "rollup", rkey)?;
+                rchunk.rows = Self::load(&tx, "rollup", (id, hour))?;
                 rchunk.loaded = true;
             }
             match rchunk.rows.iter_mut().find(|r| r.0 == key.1) {
@@ -730,16 +795,66 @@ impl Store {
             tx.execute(
                 "INSERT INTO rollup(entity, t0, blob) VALUES (?1,?2,?3)
                  ON CONFLICT(entity, t0) DO UPDATE SET blob=excluded.blob",
-                params![rkey.0, rkey.1, encode(&rchunk.rows, 1 + 3 * ncols)],
+                params![id, hour, encode(&rchunk.rows, 1 + 3 * ncols)],
             )?;
         }
         for (id, ts) in &self.seen {
-            tx.execute("UPDATE entity SET last_seen=?2 WHERE id=?1 AND last_seen<?2", params![id, ts])?;
+            tx.execute("UPDATE entity SET last_seen=?2 WHERE id=?1 AND last_seen<?2", params![on_disk(*id), ts])?;
         }
         tx.commit()?;
         self.dirty_raw.clear();
         self.seen_pending = false;
+        self.rename_saved(saved);
         Ok(())
+    }
+
+    /// Save the entities that couldn't be as they were first seen: what each is saved as, by the id
+    /// it had. One another run of the app has saved meanwhile is that one.
+    fn save_entities(tx: &rusqlite::Transaction) -> rusqlite::Result<HashMap<i64, i64>> {
+        let ids: Vec<i64> = tx
+            .prepare_cached("SELECT id FROM entity_unsaved")?
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?;
+        let mut saved = HashMap::with_capacity(ids.len());
+        for id in ids {
+            let now = tx
+                .prepare_cached(
+                    "INSERT INTO entity(kind, vm, key, name, first_seen, last_seen, project, service)
+                     SELECT kind, vm, key, name, first_seen, last_seen, project, service FROM entity_unsaved WHERE id=?1
+                     ON CONFLICT(kind, vm, key) DO UPDATE SET first_seen=min(first_seen, excluded.first_seen),
+                       name=excluded.name, project=excluded.project, service=excluded.service
+                     RETURNING id",
+                )?
+                .query_row([id], |r| r.get(0))?;
+            saved.insert(id, now);
+        }
+        if !saved.is_empty() {
+            tx.execute("DELETE FROM entity_unsaved", [])?;
+        }
+        Ok(saved)
+    }
+
+    /// What's in memory of the entities just saved, under the ids they're saved as.
+    fn rename_saved(&mut self, saved: HashMap<i64, i64>) {
+        if saved.is_empty() {
+            return;
+        }
+        for chunks in [&mut self.raw, &mut self.rollup] {
+            let old: Vec<(i64, i64)> = chunks.keys().filter(|k| saved.contains_key(&k.0)).copied().collect();
+            for key in old {
+                let chunk = chunks.remove(&key).expect("listed");
+                chunks.insert((saved[&key.0], key.1), chunk);
+            }
+        }
+        for (old, id) in &saved {
+            if let Some(ts) = self.seen.remove(old) {
+                self.seen.insert(*id, ts);
+            }
+            if let Some(kind) = self.kinds.remove(old) {
+                self.kinds.insert(*id, kind);
+            }
+        }
+        self.saved_as.extend(saved);
     }
 
     /// Drop raw chunks older than `raw_ms`, rollups, OOM kills and stalls older than `rollup_ms`,
@@ -799,8 +914,10 @@ impl Store {
         let Some(cols) = stack_columns(metric) else {
             return Ok(Stack::default());
         };
-        let host: Option<i64> =
-            self.db.query_row("SELECT id FROM entity WHERE kind='host' LIMIT 1", [], |r| r.get(0)).optional()?;
+        let host: Option<i64> = self
+            .db
+            .query_row("SELECT id FROM entity_all WHERE kind='host' ORDER BY id LIMIT 1", [], |r| r.get(0))
+            .optional()?;
         let Some(host) = host else {
             return Ok(Stack::default());
         };
@@ -810,8 +927,9 @@ impl Store {
         let mut wired = cols.wired.map(|c| band(&mut h, c).avg);
         let at: HashMap<i64, usize> = h.ts.iter().enumerate().map(|(i, &t)| (t, i)).collect();
         let vms: Vec<(i64, String, i64, i64)> = {
-            let mut st =
-                self.db.prepare("SELECT id, name, first_seen, last_seen FROM entity WHERE kind='vm' ORDER BY name")?;
+            let mut st = self
+                .db
+                .prepare("SELECT id, name, first_seen, last_seen FROM entity_all WHERE kind='vm' ORDER BY name")?;
             st.query_map([], |r| {
                 let id = r.get(0)?;
                 Ok((id, r.get(1)?, r.get(2)?, self.last_seen(id, r.get(3)?)))
@@ -875,6 +993,7 @@ impl Store {
         points: usize,
         width: Option<i64>,
     ) -> rusqlite::Result<(Series, i64)> {
+        let entity = self.current(entity);
         let ncols = self.ncols(entity);
         let names = self.kinds.get(&entity).map(|k| k.metrics()).unwrap_or(&[]);
         let use_raw = to - from <= RAW_QUERY_SPAN;
@@ -955,7 +1074,7 @@ impl Store {
     fn project_entity(&self, vm: &str, project: &str) -> rusqlite::Result<Option<(i64, i64)>> {
         self.db
             .query_row(
-                "SELECT id, first_seen FROM entity WHERE kind='project' AND vm=?1 AND key=?2",
+                "SELECT id, first_seen FROM entity_all WHERE kind='project' AND vm=?1 AND key=?2",
                 params![vm, project],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -1023,7 +1142,7 @@ impl Store {
         let (service, name) = line.unzip();
         let rows = {
             let mut st = self.db.prepare_cached(
-                "SELECT id, coalesce(service, ''), name, last_seen FROM entity
+                "SELECT id, coalesce(service, ''), name, last_seen FROM entity_all
                  WHERE kind='container' AND vm=?1 AND project=?2
                    AND (?3 IS NULL OR service=?3) AND (?4 IS NULL OR name=?4)
                    AND first_seen <= ?5
@@ -1198,6 +1317,7 @@ impl Store {
         to: i64,
         raw_available_from: i64,
     ) -> rusqlite::Result<HashMap<String, Summary>> {
+        let entity = self.current(entity);
         let ncols = self.ncols(entity);
         let names = self.kinds.get(&entity).map(|k| k.metrics()).unwrap_or(&[]);
         let mut out = HashMap::new();
@@ -1245,9 +1365,13 @@ impl Store {
 
     /// Keep a container entity's compose project and service.
     pub fn label_entity(&mut self, id: i64, project: Option<&str>, service: Option<&str>) -> rusqlite::Result<()> {
+        let id = self.current(id);
         self.db.execute(
-            "UPDATE entity SET project=?2, service=?3
-             WHERE id=?1 AND (project IS NOT ?2 OR service IS NOT ?3)",
+            &format!(
+                "UPDATE {} SET project=?2, service=?3
+                 WHERE id=?1 AND (project IS NOT ?2 OR service IS NOT ?3)",
+                table_of(id)
+            ),
             params![id, project, service],
         )?;
         Ok(())
@@ -1587,6 +1711,123 @@ mod tests {
             s.flush(i * 10_000).unwrap_err();
         }
         assert_eq!(s.unsaved().unwrap().why, Why::Locked);
+    }
+
+    #[test]
+    fn a_known_one_is_found_while_another_program_holds_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("m.db");
+        let mut s = Store::open(&path).unwrap();
+        let vm = s.entity(Kind::Vm, "a", "a", "a", 0).unwrap();
+        s.flush(0).unwrap();
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        s.db.busy_timeout(std::time::Duration::ZERO).unwrap();
+        assert_eq!(s.entity(Kind::Vm, "a", "a", "a", 1).unwrap(), vm);
+    }
+
+    #[test]
+    fn what_is_first_seen_while_nothing_can_be_saved_is_kept_until_it_can() {
+        let mut s = Store::in_memory().unwrap();
+        let vm = s.entity(Kind::Vm, "a", "a", "a", 0).unwrap();
+        let m = until_full(&mut s, vm, 0) + 1;
+        let start = m * MINUTE;
+        // More than one page's worth, so some can't be inserted, whatever room its page has left.
+        let ids: Vec<i64> = (0..200)
+            .map(|i| {
+                let (key, name) = (format!("{i:064}"), format!("shop-web-{i}"));
+                let id = s.entity(Kind::Container, "a", &key, &name, start).unwrap();
+                s.label_entity(id, Some("shop"), Some("web")).unwrap();
+                assert_eq!(s.entity(Kind::Container, "a", &key, &name, start + 1000).unwrap(), id, "the same one");
+                s.ingest(id, start + 1000, ct_row(i));
+                id
+            })
+            .collect();
+        let last = *ids.last().unwrap();
+        let mem = |s: &mut Store, id| s.series(id, start, start + MINUTE, 1).unwrap().metrics["mem"].avg.clone();
+        for i in 1..=3 {
+            s.flush(start + i * 10_000).unwrap_err();
+            assert_eq!(mem(&mut s, last), [Some(199)], "its chart is read meanwhile");
+        }
+        assert_eq!(s.entities(Some("a")).unwrap().len(), 201);
+        assert_eq!(s.compose_entities("a", "shop", None, start, start + MINUTE).unwrap().len(), 200);
+
+        free_disk(&s);
+        s.flush(start + 40_000).unwrap();
+        // By the id it was given then, as whoever was given it goes on using it.
+        s.ingest(last, start + 50_000, ct_row(201));
+        s.saw(last, start + 55_000);
+        assert_eq!(mem(&mut s, last), [Some(200)]);
+        s.flush(start + 2 * MINUTE).unwrap();
+        assert_eq!(mem(&mut s, last), [Some(200)]);
+        let saved = s.entity(Kind::Container, "a", &format!("{:064}", 199), "shop-web-199", start).unwrap();
+        assert_eq!(s.rows_between("raw", saved, start, start + MINUTE, MINUTE).unwrap().len(), 2);
+        let of: Vec<Entity> = s.entities(Some("a")).unwrap();
+        assert_eq!(of.len(), 201);
+        let e = of.iter().find(|e| e.id == saved).unwrap();
+        assert_eq!((e.first_seen, e.last_seen), (start, start + 55_000));
+        assert_eq!(
+            s.compose_entities("a", "shop", Some(("web", "shop-web-199")), start, start + MINUTE).unwrap(),
+            [[saved]]
+        );
+    }
+
+    #[test]
+    fn only_the_first_of_many_first_seen_waits_for_a_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("m.db");
+        let mut s = Store::open(&path).unwrap();
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        s.db.busy_timeout(std::time::Duration::from_millis(200)).unwrap();
+        let began = std::time::Instant::now();
+        for i in 0..20 {
+            s.entity(Kind::Container, "a", &i.to_string(), "web", 0).unwrap();
+        }
+        assert!(began.elapsed() < std::time::Duration::from_secs(2), "{:?}", began.elapsed());
+    }
+
+    #[test]
+    fn a_save_that_cant_even_say_what_was_seen_counts_as_failed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("m.db");
+        let mut s = Store::open(&path).unwrap();
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        s.db.busy_timeout(std::time::Duration::ZERO).unwrap();
+        s.entity(Kind::Host, "", "host", "this computer", 0).unwrap();
+        for i in 1..=3 {
+            s.flush(i * 10_000).unwrap_err();
+        }
+        assert_eq!(s.unsaved().unwrap().why, Why::Locked);
+    }
+
+    #[test]
+    fn what_another_program_has_saved_meanwhile_is_added_to_not_saved_twice() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("m.db");
+        let mut s = Store::open(&path).unwrap();
+        s.db.busy_timeout(std::time::Duration::ZERO).unwrap();
+        // A second run of the app, say.
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let web = s.entity(Kind::Container, "a", "web", "web", 5000).unwrap();
+        s.ingest(web, 5000, ct_row(7));
+        other
+            .execute_batch(
+                "INSERT INTO entity(id, kind, vm, key, name, first_seen, last_seen)
+                   VALUES (1, 'container', 'a', 'db', 'db', 6000, 6000), (2, 'container', 'a', 'web', 'web', 6000, 6000);
+                 COMMIT",
+            )
+            .unwrap();
+        s.flush(10_000).unwrap();
+        let saved = s.entity(Kind::Container, "a", "web", "web", 11_000).unwrap();
+        assert_eq!(saved, 2);
+        assert_eq!(s.rows_between("raw", 2, 0, MINUTE, MINUTE).unwrap().len(), 1);
+        assert!(s.rows_between("raw", 1, 0, MINUTE, MINUTE).unwrap().is_empty());
+        let all = s.entities(None).unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all.iter().find(|e| e.id == 2).unwrap().first_seen, 5000);
     }
 
     #[test]
