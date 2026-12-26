@@ -1366,14 +1366,18 @@ impl Store {
     /// Keep a container entity's compose project and service.
     pub fn label_entity(&mut self, id: i64, project: Option<&str>, service: Option<&str>) -> rusqlite::Result<()> {
         let id = self.current(id);
-        self.db.execute(
-            &format!(
-                "UPDATE {} SET project=?2, service=?3
-                 WHERE id=?1 AND (project IS NOT ?2 OR service IS NOT ?3)",
-                table_of(id)
-            ),
-            params![id, project, service],
-        )?;
+        let differ = "id=?1 AND (project IS NOT ?2 OR service IS NOT ?3)";
+        // Looked at first: an UPDATE takes the lock, and may wait seconds for it, even to change nothing.
+        let changed = self
+            .db
+            .prepare_cached(&format!("SELECT 1 FROM entity_all WHERE {differ}"))?
+            .exists(params![id, project, service])?;
+        if changed {
+            self.db.execute(
+                &format!("UPDATE {} SET project=?2, service=?3 WHERE {differ}", table_of(id)),
+                params![id, project, service],
+            )?;
+        }
         Ok(())
     }
 
@@ -1770,6 +1774,26 @@ mod tests {
             s.compose_entities("a", "shop", Some(("web", "shop-web-199")), start, start + MINUTE).unwrap(),
             [[saved]]
         );
+    }
+
+    #[test]
+    fn a_known_containers_labels_take_no_lock_unless_they_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("m.db");
+        let mut s = Store::open(&path).unwrap();
+        let web = s.entity(Kind::Container, "a", "web", "web", 0).unwrap();
+        let bare = s.entity(Kind::Container, "a", "bare", "bare", 0).unwrap();
+        s.label_entity(web, Some("shop"), Some("web")).unwrap();
+        s.flush(0).unwrap();
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        s.db.busy_timeout(std::time::Duration::ZERO).unwrap();
+        s.label_entity(web, Some("shop"), Some("web")).unwrap();
+        s.label_entity(bare, None, None).unwrap();
+        s.label_entity(web, Some("shop"), Some("db")).unwrap_err();
+        other.execute_batch("ROLLBACK").unwrap();
+        s.label_entity(web, None, Some("db")).unwrap();
+        assert_eq!(s.compose_entities("a", "shop", None, 0, MINUTE).unwrap().len(), 0);
     }
 
     #[test]
