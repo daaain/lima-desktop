@@ -63,7 +63,7 @@ export function charted(wanted: () => Wanted) {
   });
 
   return {
-    /** Undefined until it's in; null when it couldn't be read. */
+    /** Undefined until the first is in; null when it couldn't be read, and on until another range chosen since is in. */
     get series() {
       return mine ? mine.series : undefined;
     },
