@@ -559,7 +559,8 @@ impl Store {
     }
 
     /// Open the file that couldn't be, and carry on in it with what's in memory: the entities, all
-    /// still unsaved ([`Store::entity`]), are saved with their readings by the flush this is part of.
+    /// still unsaved ([`Store::entity`]), are the file's own where it has them, and the others are
+    /// saved with every reading by the flush this is part of.
     fn open_closed(&mut self) -> rusqlite::Result<()> {
         let Some(path) = &self.closed else {
             return Ok(());
@@ -573,21 +574,39 @@ impl Store {
         for r in self.stalls(None, i64::MIN, i64::MAX, i64::MAX as usize)? {
             Self::insert_stall(&tx, &r.stall)?;
         }
-        tx.commit()?;
+        // One the file knows is itself again at once, its past with it; this flush may yet fail, and
+        // the rest wait for one that doesn't.
+        let mut known = HashMap::new();
         {
             let mut from = self.db.prepare(
                 "SELECT id, kind, vm, key, name, first_seen, last_seen, project, service FROM entity_unsaved",
             )?;
-            let mut to = file.db.prepare("INSERT INTO entity_unsaved VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)")?;
+            let mut find = tx.prepare("SELECT id FROM entity WHERE kind=?1 AND vm=?2 AND key=?3")?;
+            let mut update = tx.prepare(
+                "UPDATE entity SET name=?2, project=?3, service=?4
+                 WHERE id=?1 AND (name IS NOT ?2 OR project IS NOT ?3 OR service IS NOT ?4)",
+            )?;
+            let mut add = tx.prepare("INSERT INTO entity_unsaved VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)")?;
             let mut rows = from.query([])?;
             while let Some(r) = rows.next()? {
                 let row: Vec<rusqlite::types::Value> = (0..9).map(|i| r.get(i)).collect::<Result<_, _>>()?;
-                to.execute(rusqlite::params_from_iter(row))?;
+                let saved: Option<i64> = find.query_row(params![row[1], row[2], row[3]], |r| r.get(0)).optional()?;
+                match saved {
+                    Some(id) => {
+                        update.execute(params![id, row[4], row[7], row[8]])?;
+                        known.insert(r.get(0)?, id);
+                    }
+                    None => {
+                        add.execute(rusqlite::params_from_iter(row))?;
+                    }
+                }
             }
         }
+        tx.commit()?;
         self.kinds.extend(file.kinds);
         self.db = file.db;
         self.closed = None;
+        self.rename_saved(known);
         log::info!("the history is open");
         Ok(())
     }
@@ -721,7 +740,8 @@ impl Store {
         Ok(id)
     }
 
-    /// Whether any entity is still to be saved: they all are at once.
+    /// Whether any entity is still to be saved: they all are at once, but for those a file that opens
+    /// late already has, and the save has failed until then.
     fn entities_wait(&self) -> bool {
         self.last_unsaved_id < 0 && !self.saved_as.contains_key(&self.last_unsaved_id)
     }
@@ -939,6 +959,8 @@ impl Store {
                 chunks.insert((saved[&key.0], key.1), chunk);
             }
         }
+        let now = |entity: i64| saved.get(&entity).copied().unwrap_or(entity);
+        self.dirty_raw = self.dirty_raw.drain().map(|(entity, t0)| (now(entity), t0)).collect();
         for (old, id) in &saved {
             if let Some(ts) = self.seen.remove(old) {
                 self.seen.insert(*id, ts);
@@ -2064,6 +2086,51 @@ mod tests {
         s.flush(20_000).unwrap();
         assert_eq!(file.oom_events(None, 0, MINUTE, 10).unwrap().len(), 1);
         assert_eq!(file.stalls(None, 0, MINUTE, 10).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn what_the_file_knew_is_itself_again_as_it_opens_though_nothing_can_be_saved_yet() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("m.db");
+        let mut s = Store::open(&path).unwrap();
+        let known = s.entity(Kind::Container, "a", "web", "web", 0).unwrap();
+        s.ingest(known, 1000, ct_row(1));
+        s.flush(2000).unwrap();
+        s.db.execute_batch("CREATE TRIGGER no BEFORE INSERT ON raw BEGIN SELECT RAISE(ABORT, 'no'); END").unwrap();
+        drop(s);
+        let away = dir.path().join("away.db");
+        std::fs::rename(&path, &away).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let mut s = Store::open_or_keep(&path, 3000).unwrap();
+        let web = s.entity(Kind::Container, "a", "web", "web-1", 3000).unwrap();
+        s.label_entity(web, Some("shop"), Some("web")).unwrap();
+        s.ingest(web, 4000, ct_row(5));
+        let new = s.entity(Kind::Container, "a", "db", "db", 3000).unwrap();
+        s.ingest(new, 4000, ct_row(7));
+
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::rename(&away, &path).unwrap();
+        s.flush(10_000).unwrap_err();
+        assert!(!s.unsaved().unwrap().closed, "open, though not saved to");
+        let entities = s.entities(None).unwrap();
+        assert_eq!(entities.len(), 2);
+        let e = entities.iter().find(|e| e.key == "web").unwrap();
+        assert_eq!((e.id, e.name.as_str(), e.first_seen), (known, "web-1", 0));
+        assert_eq!(s.entity(Kind::Container, "a", "web", "web-1", 11_000).unwrap(), known);
+        let mem = |s: &mut Store, id| {
+            let m = s.series(id, 0, MINUTE, 1).unwrap().metrics.remove("mem").unwrap();
+            (m.min[0], m.max[0])
+        };
+        assert_eq!(mem(&mut s, web), (Some(1), Some(5)), "what was recorded before, and since");
+        assert_eq!(mem(&mut s, new), (Some(7), Some(7)));
+
+        s.db.execute_batch("DROP TRIGGER no").unwrap();
+        s.flush(20_000).unwrap();
+        drop(s);
+        let mut s = Store::open(&path).unwrap();
+        assert_eq!(mem(&mut s, known), (Some(1), Some(5)));
+        assert_eq!(s.compose_entities("a", "shop", None, 0, MINUTE).unwrap(), [[known]]);
+        assert_eq!(s.entities(None).unwrap().len(), 2);
     }
 
     #[test]
