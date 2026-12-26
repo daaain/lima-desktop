@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  bandPeak, bandRise, containersHeadline, containersSentence, countWord, projectSaid, exitedSentence, fullWindow, holdsSentence, intervalPhrase, ownLimit, pressureSentence, rowMemory, unsavedSaid,
+  bandPeak, bandRise, containersHeadline, containersSentence, countWord, projectSaid, exitedSentence, startedAgainSaid, fullWindow, holdsSentence, intervalPhrase, ownLimit, pressureSentence, rowMemory, unsavedSaid,
   restartNote, runsSentence, stretchSaid, sketchCard, sketchLabel, shareCard, shareLabel, bandAverage, chartName, chartSummary, momentSaid, readingSaid, containersPart, partSaid, partsLabel, memoryFlags, memoryTip, cpuTip, fleetHeadline, hostBar, hostRamSentence, quarters, selfMemory, vzMemoryNote, share, shareChart, sketch, unusedHeadline, unusedLede, vmHeadline, vmSentence, vmHeadMemory, stalledSaid,
 } from './almanac';
 import type { Latest, Unsaved, UnsavedWhy } from './api';
@@ -908,5 +908,13 @@ describe('unsavedSaid', () => {
     expect(said('locked').risk).toBe("If you quit the app now, they'll be lost.");
     expect(said('diskFull', { dropped: true }).risk).toBe('The oldest are already lost. Free some space before you quit the app, or the rest will be too.');
     expect(said('locked', { dropped: true }).risk).toBe('The oldest are already lost. If you quit the app now, the rest will be too.');
+  });
+});
+
+describe('startedAgainSaid', () => {
+  const at = new Date(2026, 11, 26, 14, 5).getTime();
+  it('says when the new history began, by its day when that was not today', () => {
+    expect(startedAgainSaid(at, at + 60_000)).toBe('The history file was damaged, so a new one was started at 14:05. The old one is kept as');
+    expect(startedAgainSaid(at, at + 86_400_000)).toBe('The history file was damaged, so a new one was started on 26 Dec at 14:05. The old one is kept as');
   });
 });

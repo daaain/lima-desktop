@@ -4013,6 +4013,35 @@ test("The popover says too that the history can't be saved, above everything, an
   }
 });
 
+test('A history found damaged and started again is said on every page until put away, and another time again', async () => {
+  const kept = '/Users/ada/Library/Application Support/dev.lima-desktop/metrics-damaged-2026-11-10.db';
+  const { page, errors, close } = await open('/', {
+    init: `window.__fakeStartedAgain = { at: ${NOW.getTime() - 25 * 60_000}, kept: ${JSON.stringify(kept)} };`,
+  });
+  const line = page.getByRole('status').filter({ hasText: 'The history file was damaged' });
+  await line.waitFor();
+  assert.equal(
+    (await line.locator('p').innerText()).replace(/\s+/g, ' '),
+    `The history file was damaged, so a new one was started at 14:05. The old one is kept as ${kept}`,
+  );
+  await page.screenshot({ path: join(shots, 'history-started-again.png'), animations: 'disabled' });
+  await page.getByRole('link', { name: 'Volumes' }).click();
+  await page.getByRole('heading', { level: 1, name: /volume/i }).waitFor();
+  assert.equal(await line.count(), 1);
+  // A long path breaks rather than widening the page.
+  await page.setViewportSize({ width: 420, height: 800 });
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await line.getByRole('button', { name: 'Dismiss' }).click();
+  await line.waitFor({ state: 'detached' });
+  await page.reload();
+  await page.getByRole('heading', { level: 1, name: /volume/i }).waitFor();
+  assert.equal(await line.count(), 0);
+  await page.evaluate((at) => (window.__fakeStartedAgain = { ...window.__fakeStartedAgain, at }), NOW.getTime());
+  await line.waitFor();
+  assert.deepEqual(errors, []);
+  await close();
+});
+
 test('The full-window log gives focus back to its Full window button as it closes, by Escape or its own button', async () => {
   const { page, errors, close } = await open('/containers');
   const line = page.locator('.line', { has: page.locator('.name', { hasText: /^frontend/ }) }).first();

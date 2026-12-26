@@ -162,6 +162,12 @@ export interface Unsaved {
   closed: boolean;
 }
 
+/** The history was damaged, so a new one was started `at` (ms); the old one is the file `kept`. */
+export interface StartedAgain {
+  at: number;
+  kept: string;
+}
+
 export interface Snapshot {
   vms: VmLive[];
   /** Absent when it couldn't be read. */
@@ -172,6 +178,8 @@ export interface Snapshot {
   storeBytes: number;
   /** Set while the history can't be saved (store.rs `Unsaved`). */
   unsaved?: Unsaved | null;
+  /** Set once the history was found damaged, in this run of the app (store.rs `StartedAgain`). */
+  startedAgain?: StartedAgain | null;
   retention?: { rawDays: number; rollupDays: number };
   /** Seconds between measurements of each running VM; the UI polls at the same pace. */
   intervalSecs?: number;
