@@ -3900,6 +3900,69 @@ test("A list's order held under the keyboard lets go once the focus has gone, ev
   await close();
 });
 
+test("A list's order is held as Tab and Shift+Tab go through its lines, with a re-sort waiting, until the keyboard or a click leaves it", async () => {
+  for (const [path, list, row, name] of [['/containers', '.lines', '.line', '.name'], ['/', '.fleet', 'article.row.vm', 'a.name']]) {
+    const { page, errors, close } = await open(path, {
+      height: 1400,
+      init: () => {
+        localStorage.setItem('order:vms', 'memory');
+        // Once turned, what used the most memory uses the least.
+        const turned = (o, metric) => (o.latest[metric] ? { ...o, latest: { ...o.latest, [metric]: 1e17 / o.latest[metric] } } : o);
+        window.__fakeAnswer = (cmd, args, answer) => {
+          if (cmd !== 'snapshot') return answer;
+          window.__polls = (window.__polls ?? 0) + 1;
+          return !window.__turned ? answer : { ...answer, vms: answer.vms.map((v) => ({ ...turned(v, 'mem_used'), containers: v.containers.map((c) => turned(c, 'mem')) })) };
+        };
+      },
+    });
+    await page.locator(`${list} ${row}`).first().waitFor();
+    const order = () => page.locator(`${list} ${row} ${name}`).allInnerTexts();
+    const comesTo = (names, what) => page.waitForFunction(([sel, names]) => [...document.querySelectorAll(sel)].map((n) => n.innerText).join() === names.join(), [`${list} ${row} ${name}`, names], { timeout: 3000 })
+      .catch(() => assert.fail(`${path}: ${what}`));
+    const turn = async (to) => {
+      await page.evaluate((to) => { window.__turned = to; window.__polls = 0; }, to);
+      // The second one asked for since: the first has been drawn.
+      await page.waitForFunction(() => window.__polls >= 2);
+    };
+    const first = await order();
+    // Every control in the list, in the order Tab should come to them: from the first line's first to the third line's.
+    const stops = await page.evaluateHandle(([list, row]) => {
+      const all = [...document.querySelectorAll(`${list} :is(button, a[href], [tabindex="0"])`)];
+      const lines = [...document.querySelectorAll(`${list} ${row}`)];
+      return all.slice(all.findIndex((c) => lines[0].contains(c)), all.findIndex((c) => lines[2].contains(c)) + 1);
+    }, [list, row]);
+    const count = await stops.evaluate((s) => s.length);
+    assert.ok(count > 4, `${path}: ${count} controls`);
+    const on = (i, how) => stops.evaluate((s, i) => s[i] === document.activeElement, i).then((is) => assert.ok(is, `${path}: ${how} comes to control ${i}`));
+    await stops.evaluate((s) => s[0].focus());
+    await turn(true);
+    assert.deepEqual(await order(), first, `${path}: held`);
+    for (let i = 1; i < count; i++) {
+      await page.keyboard.press(TAB);
+      assert.deepEqual(await order(), first, `${path}: held as Tab leaves control ${i - 1}`);
+      await on(i, 'Tab');
+    }
+    for (let i = count - 2; i >= 0; i--) {
+      await page.keyboard.press(SHIFT_TAB);
+      assert.deepEqual(await order(), first, `${path}: held as Shift+Tab leaves control ${i + 1}`);
+      await on(i, 'Shift+Tab');
+    }
+    // Out of the lines at the top: on the overview, to a column's head, in the same section.
+    while (await page.evaluate((list) => !!document.activeElement.closest(`${list} :is(section, article)`), list)) await page.keyboard.press(SHIFT_TAB);
+    await page.waitForFunction(([sel, was]) => [...document.querySelectorAll(sel)].map((n) => n.innerText).join() !== was, [`${list} ${row} ${name}`, first.join()], { timeout: 3000 })
+      .catch(() => assert.fail(`${path}: it didn't re-sort as Shift+Tab left it`));
+    const second = await order();
+    // And by a click on the page.
+    await page.locator(`${list} ${row} button`).first().focus();
+    await turn(false);
+    assert.deepEqual(await order(), second, `${path}: held again`);
+    await page.getByRole('heading', { level: 1 }).click();
+    await comesTo(first, "it didn't re-sort as a click left it");
+    assert.deepEqual(errors, [], path);
+    await close();
+  }
+});
+
 test("A step through a folder's files overtaken by another leaves the focus where the keyboard is", async () => {
   const { page, errors, close } = await open('/volumes');
   await volumesMeasured(page);

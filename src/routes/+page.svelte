@@ -18,7 +18,7 @@
   import SortHead from '$lib/SortHead.svelte';
   import { glide } from '$lib/motion';
   import { Ordering } from '$lib/ordering.svelte';
-  import { focusWithin } from '$lib/focusWithin';
+  import { focusWithin, passingWithin } from '$lib/focusWithin';
   import { Held, heldOrder } from '$lib/heldOrder';
   import { BY_NAME, sortRunning, sortStopped, VM_COLUMNS, VM_SORTS, type VmSort } from '$lib/vmSort';
 
@@ -109,7 +109,7 @@
   </div>
 
   {#if running.length}
-    <section class="fleet" bind:this={fleet} onfocusin={() => focusMoved++} onfocusout={() => focusMoved++}>
+    <section class="fleet" bind:this={fleet} onfocusin={() => focusMoved++} onfocusout={(e) => { if (!passingWithin(e)) focusMoved++; }}>
       <!-- A head orders the list by its column: the rule under the chosen one is drawn heavier. -->
       <div class="row heads column-heads" role="group" aria-label="Order the VMs by">
         {#each heads as h (h.key)}
