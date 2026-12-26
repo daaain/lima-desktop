@@ -2,7 +2,7 @@
   import { tick } from 'svelte';
   import { page } from '$app/state';
   import { live } from '$lib/live.svelte';
-  import { api, type ContainerLive, type OomEvent, type Series, type VmStall } from '$lib/api';
+  import { api, type ContainerLive, type OomEvent, type VmStall } from '$lib/api';
   import { bytes } from '$lib/format';
   import { distinctKeys } from '$lib/keys';
   import { keepPlace } from '$lib/keepPlace';
@@ -12,10 +12,12 @@
   import type { Hint } from '$lib/rightsize';
   import { rangeReaching, theLast, type RangeKey } from '$lib/ranges';
   import { inOrder } from '$lib/inOrder';
+  import { charted } from '$lib/charted.svelte';
   import { range, rangeWindow } from '$lib/range.svelte';
   import { OOM_LEVEL_LABEL, STALL_LABEL, oomCause, oomLevel, oomMarkers, oomWho, outOfMemoryNote, stallCause, stalledNow, stallMarkers } from '$lib/oom';
   import VmActions from '$lib/VmActions.svelte';
   import Sizing from '$lib/Sizing.svelte';
+  import Unread from '$lib/Unread.svelte';
   import ContainerLine from '$lib/ContainerLine.svelte';
   import Guarded from '$lib/Guarded.svelte';
   import { visible } from '$lib/visible';
@@ -36,12 +38,6 @@
   const span = rangeWindow();
   const to = $derived(span.to);
   const from = $derived(span.from);
-  let series = $state<Series | null>(null);
-  // The VM the charts are of: another's never stand in, even for a moment after going to this one.
-  let seriesFor = $state<string | null>(null);
-  const seriesShown = $derived(seriesFor === name ? series : null);
-  // Its range: the last one's charts stay until the one just chosen's land.
-  let seriesOver = $state<RangeKey>(range.key);
   // Open container details, any number, each under its own line.
   let open = $state<string[]>([]);
   let actionError = $state<string | null>(null);
@@ -60,24 +56,7 @@
   // Derived on its own: `vm` is a new object at every snapshot, and the series would otherwise be
   // fetched again every second whatever the range.
   const entity = $derived(vm?.entity);
-  // A live range's refreshes overlap: inOrder() keeps a late one from replacing a newer one. And an
-  // answer for a range (or VM) no longer on screen is dropped, or a week's charts could land
-  // after, and stay under, the day chosen since.
-  const seriesInOrder = inOrder();
-  $effect(() => {
-    if (entity == null) return;
-    const asked = { vm: name, over: range.key };
-    const current = () => asked.vm === name && asked.over === range.key;
-    seriesInOrder(api.series(entity, from, to)).then(
-      (s) => {
-        if (current()) (series = s), (seriesFor = asked.vm), (seriesOver = asked.over);
-      },
-      // Failed for what's on screen: no charts, rather than another range's beside this one's figures.
-      () => {
-        if (current()) (series = null), (seriesFor = asked.vm), (seriesOver = asked.over);
-      },
-    );
-  });
+  const charts = charted(() => ({ whose: name, entity, from, to, over: range.key }));
 
   // OOM kills and stalls in the range; when there are none, when the latest was (to offer a range
   // that has it). A stall beginning or ending fetches them again.
@@ -241,7 +220,8 @@
   {#if vm.probeError}<p class="error">metrics: {vm.probeError}</p>{/if}
   {#if vm.podmanError}<p class="error">podman: {vm.podmanError}</p>{/if}
 
-  <Sizing inst={i} entity={vm.entity} latest={l} {from} {to} over={range.key} series={seriesShown} {seriesOver} markers={memoryMarkers} memoryParts={memoryParts} cpuParts={cpuParts}
+  <Unread unread={charts.unread} charts={charts.series != null} />
+  <Sizing inst={i} entity={vm.entity} latest={l} {from} {to} over={range.key} series={charts.series} seriesOver={charts.over} markers={memoryMarkers} memoryParts={memoryParts} cpuParts={cpuParts}
     oomEvents={eventsShown === undefined ? undefined : eventsShown && eventsShown.oom} stalls={eventsShown === undefined ? undefined : eventsShown && eventsShown.stalls}
     eventsFor={eventsShown === undefined ? null : { vm: name, over: range.key }} bind:hints />
 

@@ -459,7 +459,7 @@ export const momentWidth = (ts: number[]) => (ts.length > 1 ? (ts[ts.length - 1]
 /** A full chart in a sentence a line, before anyone steps through it: its latest figure, its
  * average, and its highest with when it was; then the allocation, and what's marked on it. */
 export function chartSummary(o: {
-  series: Series | null; over: RangeKey; lines: { key: string; label: string; scale?: number }[];
+  series: Series | null | undefined; over: RangeKey; lines: { key: string; label: string; scale?: number }[];
   say: (v: number) => string; ceiling?: number; markers: readonly Marker[];
 }): string {
   if (!o.series?.ts.length) return '';
@@ -883,6 +883,11 @@ const VZ_BACKED = "On vz, guest memory is only backed as it's touched, and isn't
  * own and Lima's processes (both in `host_rss`), which a restart doesn't give back.
  */
 const RESTART_FLOOR = 1024 ** 3;
+
+/** Where a history's charts would be, while it can't be read. */
+export const HISTORY_UNREAD = "The history couldn't be read.";
+/** Above those last read, while a refresh of them fails. */
+export const LATEST_UNREAD = "The latest history couldn't be read, so the charts may be behind.";
 
 /**
  * Under a vz VM's memory chart: what it costs the computer (`hostRss`, its footprint and Lima's

@@ -25,7 +25,8 @@
     stalls: VmStall[] | null | undefined;
     /** The VM and range `oomEvents` and `stalls` were fetched for. */
     eventsFor: { vm: string; over: RangeKey } | null;
-    series: Series | null;
+    /** The history the charts draw: undefined while loading, null when it couldn't be read. */
+    series: Series | null | undefined;
     /** The range `series` was fetched for: the charts' names say it, not one just chosen, until its own lands. */
     seriesOver: RangeKey;
     /** OOM kills and stalls to mark on the memory chart. */

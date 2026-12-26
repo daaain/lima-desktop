@@ -2384,11 +2384,15 @@ test("A range chosen just before the focus comes to a chart is said once it's in
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('Home');
   assert.equal((await read()).said, 'No readings');
+  // Once the range can be read, "No readings" is taken back.
+  await page.evaluate(() => (window.__fakeSeries = undefined));
+  await page.clock.setFixedTime(new Date(NOW.getTime() + 60_000));
+  await page.waitForFunction(() => /used in the guest [\d.]+ GiB/.test(document.activeElement.getAttribute('aria-valuetext')), null, { timeout: 5000 });
   assert.deepEqual(errors, []);
   await close();
 });
 
-test('A refresh that fails under the keyboard says nothing by itself; a key then says there are no readings, until there are', async () => {
+test('A refresh that fails under the keyboard says nothing on the chart, and a key goes on through what was read before it', async () => {
   const { page, errors, close } = await open('/vm/harbor', { height: 1600, init: () => localStorage.setItem('range', '15m') });
   const memory = page.getByRole('slider').first();
   await memory.waitFor();
@@ -2416,9 +2420,154 @@ test('A refresh that fails under the keyboard says nothing by itself; a key then
   assert.deepEqual(await read(), was);
   await refresh(true);
   await page.keyboard.press('ArrowLeft');
-  assert.equal((await read())[0], 'No readings');
+  const [before] = await read();
+  assert.notEqual(before, was[0]);
+  assert.match(before, /^14:\d\d:\d\d: used in the guest [\d.]+ GiB/);
   await refresh(false);
-  await page.waitForFunction(() => /used in the guest [\d.]+ GiB/.test(document.activeElement.getAttribute('aria-valuetext')));
+  assert.equal((await read())[0], before);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+// The full charts' own requests (600 points; the small charts ask for 100): counted, and failed while `__fails`.
+function historyFails() {
+  window.__asks = 0;
+  window.__fails = false;
+  window.__fakeSeries = (args, answer) => {
+    if (args.points !== 600) return answer;
+    window.__asks++;
+    if (window.__fails) throw new Error('database is locked');
+    return answer;
+  };
+}
+
+/** Where a history is charted: a VM's page, and a container's detail. Each gives what holds its charts. */
+const CHARTED = [
+  ["a VM's page", '/vm/harbor', async (page) => page.locator('main')],
+  ["a container's detail", '/containers', async (page) => {
+    await page.locator('.line', { has: page.locator('.name', { hasText: /^frontend/ }) }).first().click();
+    return page.locator('section.detail');
+  }],
+];
+
+for (const [where, path, chartsIn] of CHARTED) {
+  test(`On ${where}, a long range that can't be read says so once in place of the last one's charts, and is tried again until it's in`, async () => {
+    const { page, errors, close } = await open(path, { height: 1600, init: `localStorage.setItem('range', '24h'); (${historyFails})();` });
+    const part = await chartsIn(page);
+    const plots = part.locator('.u-wrap');
+    await plots.nth(3).waitFor();
+    const status = part.getByRole('status');
+    assert.equal(await status.innerText(), '');
+    const asks = () => page.evaluate(() => window.__asks);
+    // Nothing has failed: nothing more is asked.
+    const once = await asks();
+    await page.clock.fastForward(30_000);
+    await page.waitForTimeout(200);
+    assert.equal(await asks(), once);
+
+    await page.evaluate(() => (window.__fails = true));
+    await page.getByRole('group', { name: 'Time range' }).getByRole('button', { name: '7 days' }).click();
+    await status.getByText("The history couldn't be read.", { exact: true }).waitFor({ timeout: 3000 });
+    assert.equal(await plots.count(), 0, "none of the last range's charts");
+    assert.equal(await part.locator('.u-legend').count(), 0);
+    assert.equal(await part.getByRole('slider').count(), 0);
+    assert.equal(await part.getByRole('heading', { name: /^(Memory|CPU|Network|Block I\/O)/, level: 3 }).count(), 0, 'nor a heading over nothing');
+    const text = await part.innerText();
+    assert.equal(text.match(/The history couldn't be read/g).length, 1);
+    assert.doesNotMatch(text, /database is locked/);
+
+    // Tried again by itself, and said no more than once.
+    await status.evaluate((el) => {
+      window.__said = 0;
+      new MutationObserver(() => window.__said++).observe(el, { childList: true, characterData: true, subtree: true });
+    });
+    const failed = await asks();
+    await page.clock.fastForward(5000);
+    await page.waitForTimeout(200);
+    assert.equal(await asks(), failed, 'not at once');
+    for (const n of [1, 2]) {
+      await page.clock.fastForward(10_000);
+      await page.waitForFunction((n) => window.__asks === n, failed + n, { timeout: 3000 });
+      await page.waitForTimeout(100);
+    }
+    assert.equal(await page.evaluate(() => window.__said), 0);
+
+    // Once one works, its charts are there, under its own name, and it's asked for no more.
+    await page.evaluate(() => (window.__fails = false));
+    await page.clock.fastForward(10_000);
+    await plots.nth(3).waitFor({ timeout: 3000 });
+    await part.getByRole('slider', { name: /^Memory chart, .*, the last 7 days$/ }).waitFor();
+    assert.equal(await status.innerText(), '');
+    const read = await asks();
+    await page.clock.fastForward(60_000);
+    await page.waitForTimeout(200);
+    assert.equal(await asks(), read);
+    assert.deepEqual(errors, []);
+    await close();
+  });
+
+  test(`On ${where}, a refresh that fails keeps the charts on screen, and says so until one works`, async () => {
+    const { page, errors, close } = await open(path, { height: 1600, init: `localStorage.setItem('range', '15m'); (${historyFails})();` });
+    const part = await chartsIn(page);
+    const memory = part.getByRole('slider', { name: /^Memory chart, .*, the last 15 min$/ });
+    await memory.waitFor();
+    const status = part.getByRole('status');
+    const time = () => part.locator('.chart').first().locator('.u-legend .u-series').first().locator('.u-value').textContent();
+    const was = await time();
+    // A live range is asked for again as the clock moves on.
+    const later = (minutes) => page.clock.setFixedTime(new Date(NOW.getTime() + minutes * 60_000));
+    await page.evaluate(() => (window.__fails = true));
+    await later(1);
+    await status.getByText("The latest history couldn't be read, so the charts may be behind.", { exact: true }).waitFor({ timeout: 5000 });
+    assert.equal(await part.locator('.u-wrap').count(), 4);
+    assert.equal(await memory.count(), 1);
+    assert.equal(await time(), was, 'true up to their end');
+    assert.doesNotMatch(await part.innerText(), /database is locked/);
+    await page.evaluate(() => (window.__fails = false));
+    await later(2);
+    await page.waitForFunction((el) => !el.textContent, await status.elementHandle(), { timeout: 5000 });
+    assert.notEqual(await time(), was);
+    // Another range chosen takes the sentence away too.
+    await page.evaluate(() => (window.__fails = true));
+    await later(3);
+    await status.getByText("The latest history couldn't be read, so the charts may be behind.", { exact: true }).waitFor({ timeout: 5000 });
+    await page.evaluate(() => (window.__fails = false));
+    await page.getByRole('group', { name: 'Time range' }).getByRole('button', { name: '24 h' }).click();
+    await part.getByRole('slider', { name: /^Memory chart, .*, the last 24 h$/ }).waitFor();
+    assert.equal(await status.innerText(), '');
+    assert.deepEqual(errors, []);
+    await close();
+  });
+}
+
+test("A chart whose range can't be read lets go of the page's other charts as the keyboard leaves it", async () => {
+  const { page, errors, close } = await open('/vm/harbor', { height: 1600, init: () => localStorage.setItem('range', '24h') });
+  await page.getByRole('slider').nth(3).waitFor();
+  await page.locator('.line', { has: page.locator('.name', { hasText: /^app/ }) }).first().click();
+  const detail = page.locator('section.detail');
+  await detail.getByRole('slider').nth(2).waitFor();
+  const time = () => detail.locator('.chart').first().locator('.u-legend .u-series').first().locator('.u-value').textContent();
+  const latest = await time();
+  const memory = page.getByRole('slider').first();
+  await memory.focus();
+  await page.keyboard.press('PageDown');
+  assert.notEqual(await time(), latest);
+  // The page's own history fails for the range chosen; the detail's is read.
+  await page.evaluate(async () => {
+    const { vms } = await window.__TAURI_INTERNALS__.invoke('snapshot');
+    const { entity } = vms.find((v) => v.instance.name === 'harbor');
+    window.__fakeSeries = (args, answer) => { if (args.entity === entity) throw new Error('no'); return answer; };
+  });
+  await page.getByRole('group', { name: 'Time range' }).getByRole('button', { name: '7 days' }).evaluate((el) => el.click());
+  await page.waitForFunction(() => document.activeElement.getAttribute('aria-valuetext') === 'No readings');
+  await detail.getByRole('slider', { name: /the last 7 days$/ }).first().waitFor();
+  const stepped = await time();
+  // The room it had, so that where the focus is can still be seen.
+  assert.ok(await page.evaluate(() => document.activeElement.getBoundingClientRect().height > 100));
+  await page.keyboard.press('Home');
+  assert.equal(await page.evaluate(() => document.activeElement.getAttribute('aria-valuetext')), 'No readings');
+  await page.keyboard.press('Tab');
+  assert.ok(await time() > stepped, `${await time()} is the latest again, on from ${stepped}`);
   assert.deepEqual(errors, []);
   await close();
 });
@@ -3981,6 +4130,69 @@ test("A list's order held under the keyboard lets go once the focus has gone, ev
   await page.waitForFunction((last) => document.querySelector('.fleet article.row.vm a.name')?.textContent === last, last, { timeout: 5000 });
   assert.deepEqual(errors, []);
   await close();
+});
+
+test("A list's order is held as Tab and Shift+Tab go through its lines, with a re-sort waiting, until the keyboard or a click leaves it", async () => {
+  for (const [path, list, row, name] of [['/containers', '.lines', '.line', '.name'], ['/', '.fleet', 'article.row.vm', 'a.name']]) {
+    const { page, errors, close } = await open(path, {
+      height: 1400,
+      init: () => {
+        localStorage.setItem('order:vms', 'memory');
+        // Once turned, what used the most memory uses the least.
+        const turned = (o, metric) => (o.latest[metric] ? { ...o, latest: { ...o.latest, [metric]: 1e17 / o.latest[metric] } } : o);
+        window.__fakeAnswer = (cmd, args, answer) => {
+          if (cmd !== 'snapshot') return answer;
+          window.__polls = (window.__polls ?? 0) + 1;
+          return !window.__turned ? answer : { ...answer, vms: answer.vms.map((v) => ({ ...turned(v, 'mem_used'), containers: v.containers.map((c) => turned(c, 'mem')) })) };
+        };
+      },
+    });
+    await page.locator(`${list} ${row}`).first().waitFor();
+    const order = () => page.locator(`${list} ${row} ${name}`).allInnerTexts();
+    const comesTo = (names, what) => page.waitForFunction(([sel, names]) => [...document.querySelectorAll(sel)].map((n) => n.innerText).join() === names.join(), [`${list} ${row} ${name}`, names], { timeout: 3000 })
+      .catch(() => assert.fail(`${path}: ${what}`));
+    const turn = async (to) => {
+      await page.evaluate((to) => { window.__turned = to; window.__polls = 0; }, to);
+      // The second one asked for since: the first has been drawn.
+      await page.waitForFunction(() => window.__polls >= 2);
+    };
+    const first = await order();
+    // Every control in the list, in the order Tab should come to them: from the first line's first to the third line's.
+    const stops = await page.evaluateHandle(([list, row]) => {
+      const all = [...document.querySelectorAll(`${list} :is(button, a[href], [tabindex="0"])`)];
+      const lines = [...document.querySelectorAll(`${list} ${row}`)];
+      return all.slice(all.findIndex((c) => lines[0].contains(c)), all.findIndex((c) => lines[2].contains(c)) + 1);
+    }, [list, row]);
+    const count = await stops.evaluate((s) => s.length);
+    assert.ok(count > 4, `${path}: ${count} controls`);
+    const on = (i, how) => stops.evaluate((s, i) => s[i] === document.activeElement, i).then((is) => assert.ok(is, `${path}: ${how} comes to control ${i}`));
+    await stops.evaluate((s) => s[0].focus());
+    await turn(true);
+    assert.deepEqual(await order(), first, `${path}: held`);
+    for (let i = 1; i < count; i++) {
+      await page.keyboard.press(TAB);
+      assert.deepEqual(await order(), first, `${path}: held as Tab leaves control ${i - 1}`);
+      await on(i, 'Tab');
+    }
+    for (let i = count - 2; i >= 0; i--) {
+      await page.keyboard.press(SHIFT_TAB);
+      assert.deepEqual(await order(), first, `${path}: held as Shift+Tab leaves control ${i + 1}`);
+      await on(i, 'Shift+Tab');
+    }
+    // Out of the lines at the top: on the overview, to a column's head, in the same section.
+    while (await page.evaluate((list) => !!document.activeElement.closest(`${list} :is(section, article)`), list)) await page.keyboard.press(SHIFT_TAB);
+    await page.waitForFunction(([sel, was]) => [...document.querySelectorAll(sel)].map((n) => n.innerText).join() !== was, [`${list} ${row} ${name}`, first.join()], { timeout: 3000 })
+      .catch(() => assert.fail(`${path}: it didn't re-sort as Shift+Tab left it`));
+    const second = await order();
+    // And by a click on the page.
+    await page.locator(`${list} ${row} button`).first().focus();
+    await turn(false);
+    assert.deepEqual(await order(), second, `${path}: held again`);
+    await page.getByRole('heading', { level: 1 }).click();
+    await comesTo(first, "it didn't re-sort as a click left it");
+    assert.deepEqual(errors, [], path);
+    await close();
+  }
 });
 
 test("A step through a folder's files overtaken by another leaves the focus where the keyboard is", async () => {

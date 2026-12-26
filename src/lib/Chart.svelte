@@ -45,7 +45,8 @@
     label?: string;
     whose: string;
     over: RangeKey;
-    data: Series | null;
+    /** Undefined until it's in; null when it couldn't be read, and then there's no title over nothing either. */
+    data: Series | null | undefined;
     lines: Line[];
     format: (v: number) => string;
     /** A value as a screen reader says it, where the axis' shorthand ("250 m") doesn't read out. */
@@ -209,6 +210,12 @@
     plot = new uPlot(opts, cols as uPlot.AlignedData, host);
   }
 
+  /** No data, no plot: the last one would be read as what the chart is named for now. */
+  function clear() {
+    plot?.destroy();
+    plot = null;
+  }
+
   /**
    * New data for the same lines: swap the columns in place, and put the cursor back where it was,
    * so a value being read stays read (updating under the pointer) instead of the plot being rebuilt
@@ -319,7 +326,12 @@
   }
 
   function step(e: KeyboardEvent) {
-    if (!plot || e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (e.ctrlKey || e.metaKey || e.altKey || e.shiftKey) return;
+    if (!plot || !readable) {
+      if (momentFor(e.key, 0, 1) == null) return;
+      e.preventDefault();
+      return void (said = NOTHING);
+    }
     const xs = plot.data[0];
     const moments = measuredMoments(plot.data, measured);
     // From where it is, else the moment pointed at, else the one just said, though newer ones have come in since.
@@ -327,19 +339,18 @@
     const to = momentFor(e.key, from == null ? moments.length - 1 : nearestMoment(xs, moments, from), moments.length);
     if (to == null) return;
     e.preventDefault();
-    // The last plot is still there, but it may not be of what the chart is named for.
-    if (!readable) return void (said = NOTHING);
     const x = xs[moments[to]];
     stepped = { x, at: x, by: me };
     point(plot, cursorAt(plot, x));
     tell(plot, moments, to);
   }
 
-  /** Lets go of the moment stepped to: every chart is back to its latest, as when the pointer leaves. */
+  /** Lets go of the moment stepped to: every chart is back to its latest, as when the pointer leaves.
+   * Each is told by itself, as this one's own plot may be gone. */
   function release() {
     if (stepped?.by !== me) return;
     stepped = null;
-    if (plot) point(plot, { left: -10, top: -10 });
+    for (const u of uPlot.sync(SYNC_KEY).plots) u.setCursor({ left: -10, top: -10 });
   }
 
   function leave() {
@@ -364,6 +375,7 @@
     void scheme;
     void theme.choice;
     if (data && host) update(data);
+    else clear();
   });
 
   // After the plot has it (above): another range landing under the focus, or failing to; or readings,
@@ -394,11 +406,12 @@
 <!-- How many moments are marked, and how long the data spans: drawn on the canvas, so said here
      too for anything reading the page. -->
 <section class="chart" data-markers={markers.length} data-span={data?.ts.length ? data.ts[data.ts.length - 1] - data.ts[0] : 0}>
-  {#if title}<h3>{title}{#if data?.sampleSecs}<span class="res">{intervalPhrase(data.sampleSecs)}</span>{/if}</h3>{/if}
+  {#if title && (data !== null || focused)}<h3>{title}{#if data?.sampleSecs}<span class="res">{intervalPhrase(data.sampleSecs)}</span>{/if}</h3>{/if}
   {#if summary}<p class="hidden" id="{uid}-summary">{summary}</p>{/if}
   <!-- A press keeps the focus where it was, as it did before the plot could take it: a list would be
-       held still (heldOrder.ts) for as long as it stayed on a chart someone only clicked. -->
-  <div class="plot" bind:this={host} bind:clientWidth={width}
+       held still (heldOrder.ts) for as long as it stayed on a chart someone only clicked.
+       With the focus on it and no plot, it keeps the plot's room, for the focus ring to be seen. -->
+  <div class="plot" bind:this={host} bind:clientWidth={width} style:min-height={focused && !data ? `${height}px` : undefined}
     {...slider} onkeydown={step} onfocusin={arrive} onfocusout={leave} onmousedown={(e) => e.preventDefault()}></div>
   <!-- uPlot's class for its text's look, which the legend had inside it. -->
   <div class="uplot" bind:this={legendHost} style:width="{width}px"></div>

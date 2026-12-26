@@ -24,7 +24,7 @@
   import { glide, unfold } from '$lib/motion';
   import { keepPlace } from '$lib/keepPlace';
   import { closeOnEscape, detailId } from '$lib/opener';
-  import { focusWithin } from '$lib/focusWithin';
+  import { focusWithin, passingWithin } from '$lib/focusWithin';
   import { Held } from '$lib/heldOrder';
   import { Ordering } from '$lib/ordering.svelte';
   import { folds, vmFolds } from '$lib/folds.svelte';
@@ -160,7 +160,7 @@
       </div>
     {/each}
   {/snippet}
-  <div class="lines" bind:this={list} use:keepPlace onfocusin={() => focusMoved++} onfocusout={() => focusMoved++}>
+  <div class="lines" bind:this={list} use:keepPlace onfocusin={() => focusMoved++} onfocusout={(e) => { if (!passingWithin(e)) focusMoved++; }}>
     {#each groups as g (g.vm)}
       {@const listed = listsLines({ folded: vmFolds.containers.has(g.vm), searching: searching || urlFilter.vm != null })}
       <section animate:glide>
