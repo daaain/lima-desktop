@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { api, type ContainerLive, type Series } from './api';
+  import { api, type ContainerLive } from './api';
   import { bytes, cores, cpuLabel } from './format';
   import { visible } from './visible';
   import { band, ownLimit, selfMemory } from './almanac';
-  import { inOrder } from './inOrder';
+  import { charted } from './charted.svelte';
   import { portLinks, portsElsewhere } from './containers';
   import { onTabKey } from './tabKeys';
   import { live } from './live.svelte';
@@ -13,6 +13,7 @@
   import Bar from './Bar.svelte';
   import Chart from './Chart.svelte';
   import LogView from './LogView.svelte';
+  import Unread from './Unread.svelte';
 
   let { id: detail, vm, c, from, to, over, vmMemory, oomMarkers = [], onclose }: {
     /** Its id, which its line's `aria-controls` names (opener.ts). */
@@ -33,28 +34,18 @@
   let tab = $state<(typeof TABS)[number]>('metrics');
   // The tabs' and their panel's ids: several details can be open on one page.
   const uid = $props.id();
-  let series = $state<Series | null>(null);
-  // The range the series was fetched for: the sentence says it, not one just chosen, until it lands.
-  let fetchedOver = $state<RangeKey | null>(null);
-  const seriesOver = $derived(fetchedOver ?? over);
-  // The container against itself over the charts' range, from the series they already fetched.
-  const self = $derived(selfMemory(c.latest, { over: seriesOver, range: band(series, 'mem'), limit, startedAt: c.startedAt, now: to }));
-  let inspect = $state('');
-  let error = $state<string | null>(null);
-
   // `c` is a new object every second; fetch again only when the entity or the range changes.
   const entity = $derived(c.entity);
-  // An earlier range's answer landing after a later one's would put its charts back under the later name.
-  const seriesInOrder = inOrder();
-  $effect(() => {
-    if (tab !== 'metrics' || entity == null) return;
-    const asked = over;
-    seriesInOrder(api.series(entity, from, to)).then((s) => ((series = s), (fetchedOver = asked)), (e) => (error = String(e)));
-  });
   // Likewise its id and VM (a row of the live list, also new every second): the log and inspect are
   // fetched when their tab opens, not every second (LogView would scroll back down under the reader).
   const id = $derived(c.id);
   const where = $derived(vm);
+  const charts = charted(() => ({ whose: id, entity: tab === 'metrics' ? entity : undefined, from, to, over }));
+  // The container against itself over the charts' range, from the series they already fetched.
+  const self = $derived(selfMemory(c.latest, { over: charts.over, range: band(charts.series, 'mem'), limit, startedAt: c.startedAt, now: to }));
+  let inspect = $state('');
+  let error = $state<string | null>(null);
+
   const name = $derived(visible(c.name));
   const image = $derived(visible(c.image));
   $effect(() => {
@@ -104,7 +95,7 @@
       {#if c.entity == null}
         <p class="muted">No history for this container yet.</p>
       {:else}
-        {#if self && series}
+        {#if self && charts.series}
           <div class="self num">
             <p class="serif">{self.sentence}</p>
             <p class="muted">{self.figures}</p>
@@ -112,19 +103,20 @@
             <Bar pct={self.pct} behind={self.behind} own={self.own} tick={self.tick} hot={self.hot} label={self.label} />
           </div>
         {/if}
+        <Unread unread={charts.unread} />
         <div class="charts">
-          <Chart title="Memory" whose={name} over={seriesOver} data={series} format={(v) => bytes(v)} ceiling={limit} markers={oomMarkers}
+          <Chart title="Memory" whose={name} over={charts.over} data={charts.series} format={(v) => bytes(v)} ceiling={limit} markers={oomMarkers}
             lines={[
               { key: 'mem', label: 'used', color: '--series-1' },
               // The bar's strongest part's colour: the CPU chart beside this one has the third series'.
               { key: 'mem_own', label: "processes' own", color: '--fg' },
               { key: 'mem_peak', label: 'peak (cgroup)', color: '--series-2' },
             ]} />
-          <Chart title="CPU" whose={name} over={seriesOver} data={series} format={cpuLabel} say={(v) => `${cores(v)} cores`}
+          <Chart title="CPU" whose={name} over={charts.over} data={charts.series} format={cpuLabel} say={(v) => `${cores(v)} cores`}
             lines={[{ key: 'cpu_mc', label: 'cpu', color: '--series-3' }]} />
-          <Chart title="Network" whose={name} over={seriesOver} data={series} format={(v) => `${bytes(v)}/s`}
+          <Chart title="Network" whose={name} over={charts.over} data={charts.series} format={(v) => `${bytes(v)}/s`}
             lines={[{ key: 'net_rx_bps', label: 'in', color: '--series-4' }, { key: 'net_tx_bps', label: 'out', color: '--series-1' }]} />
-          <Chart title="Block I/O" whose={name} over={seriesOver} data={series} format={(v) => `${bytes(v)}/s`}
+          <Chart title="Block I/O" whose={name} over={charts.over} data={charts.series} format={(v) => `${bytes(v)}/s`}
             lines={[{ key: 'blk_r_bps', label: 'read', color: '--series-4' }, { key: 'blk_w_bps', label: 'write', color: '--series-2' }]} />
         </div>
       {/if}
