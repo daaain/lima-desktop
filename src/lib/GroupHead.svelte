@@ -61,7 +61,7 @@
 <style>
   /* Pinned as VmHead is, and for the same reasons: see there. */
   .group-head {
-    position: sticky; top: 0; z-index: 3; background: var(--bg); cursor: pointer;
+    position: sticky; top: var(--notice, 0px); z-index: 3; background: var(--bg); cursor: pointer;
     display: grid; padding: 0.8rem 0 0.6rem; grid-template-columns: minmax(0, 1fr) minmax(9rem, 13rem) auto; column-gap: 2rem; row-gap: 0.8rem; align-items: end;
     border-bottom: 1px solid var(--border); box-shadow: -1.2rem 0 0 var(--bg);
   }
@@ -79,7 +79,7 @@
   .acts :global(button) { height: 1.9rem; padding: 0 0.8rem; font-size: 0.82rem; }
   p.note, p.error { margin-top: 0.5rem; }
   /* As VmHead's. */
-  @media (min-width: 861px) { :global(html:has(.group-head)) { scroll-padding-top: 8.5rem; } }
+  @media (min-width: 861px) { :global(html:has(.group-head)) { scroll-padding-top: calc(8.5rem + var(--notice, 0px)); } }
   @media (max-width: 860px) {
     .group-head { position: static; grid-template-columns: minmax(0, 1fr) auto; }
     .head { grid-column: 1 / -1; }

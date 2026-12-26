@@ -350,6 +350,8 @@
       })),
       host: HOST,
       limaProblem: null,
+      // A test can have saving the history fail: { since, why, dropped }.
+      unsaved: window.__fakeUnsaved ?? null,
       updated: t,
       storeBytes: 412 * MiB,
       retention: { rawDays: 7, rollupDays: 365 },

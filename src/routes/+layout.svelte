@@ -10,6 +10,7 @@
   import Masthead from '$lib/Masthead.svelte';
   import LimaProblem from '$lib/LimaProblem.svelte';
   import Tooltip from '$lib/Tooltip.svelte';
+  import Unsaved from '$lib/Unsaved.svelte';
   let { children } = $props();
   // The menu bar's popover is a window of its own that only ever shows /menubar: just the page, which
   // polls what it needs itself, without the masthead or what the main window keeps up to date.
@@ -39,6 +40,7 @@
   {@render children()}
 {:else}
 <a class="skip" href="#main" onclick={skip}>Skip to main content</a>
+{#if live.snapshot?.unsaved}<Unsaved unsaved={live.snapshot.unsaved} />{/if}
 <div class="app">
   <Masthead />
   {#if live.snapshot?.limaProblem}
@@ -86,7 +88,7 @@
   :global(:root[data-theme='light']) { color-scheme: light; }
   /* The scrollbar always there (disabled when there's nothing to scroll): a page doesn't shift
      sideways as it gets long enough to scroll, or going from a short page to a long one. */
-  :global(html) { overflow-y: scroll; }
+  :global(html) { overflow-y: scroll; scroll-padding-top: var(--notice, 0px); }
   :global(body) { margin: 0; background: var(--bg); color: var(--fg); }
   :global(a) { color: var(--accent); text-decoration: none; }
   :global(a:hover) { text-decoration: underline; }

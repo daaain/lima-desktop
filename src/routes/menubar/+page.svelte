@@ -21,6 +21,7 @@
   } from '$lib/menubar';
   import { followsLive, rangeMs, type AnyRangeKey } from '$lib/ranges';
   import { theme } from '$lib/theme.svelte';
+  import Unsaved from '$lib/Unsaved.svelte';
   import UpdateNotice from '$lib/UpdateNotice.svelte';
   import { update } from '$lib/update.svelte';
 
@@ -202,6 +203,7 @@
 <svelte:document onvisibilitychange={() => (visible = document.visibilityState !== 'hidden')} />
 
 <div class="popover" class:warm={now?.hot} bind:this={root}>
+  {#if snapshot?.unsaved}<div class="notice"><Unsaved unsaved={snapshot.unsaved} inside /></div>{/if}
   <div class="seg" role="tablist" aria-label="Resource">
     {#each TABS as t (t.key)}
       <button role="tab" id="tab-{t.key}" aria-selected={tab === t.key} aria-controls="panel" tabindex={tab === t.key ? 0 : -1}
@@ -364,6 +366,7 @@
   :global(html:has(.popover)) { overflow-y: auto; scrollbar-width: none; }
   :global(html:has(.popover)::-webkit-scrollbar) { display: none; }
   .popover { padding: 16px; display: grid; gap: 0; }
+  .notice { margin: -16px -16px 14px; }
 
   /* The VMs' bands: shades of the bar's colour toward the page, or of the warning's past three
      quarters. The same classes colour the legend's swatches. */

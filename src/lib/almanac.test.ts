@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  bandPeak, bandRise, containersHeadline, containersSentence, countWord, projectSaid, exitedSentence, fullWindow, holdsSentence, intervalPhrase, ownLimit, pressureSentence, rowMemory,
+  bandPeak, bandRise, containersHeadline, containersSentence, countWord, projectSaid, exitedSentence, fullWindow, holdsSentence, intervalPhrase, ownLimit, pressureSentence, rowMemory, unsavedSaid,
   restartNote, runsSentence, stretchSaid, sketchCard, sketchLabel, shareCard, shareLabel, bandAverage, chartName, chartSummary, momentSaid, readingSaid, containersPart, partSaid, partsLabel, memoryFlags, memoryTip, cpuTip, fleetHeadline, hostBar, hostRamSentence, quarters, selfMemory, vzMemoryNote, share, shareChart, sketch, unusedHeadline, unusedLede, vmHeadline, vmSentence, vmHeadMemory, stalledSaid,
 } from './almanac';
-import type { Latest } from './api';
+import type { Latest, UnsavedWhy } from './api';
 import type { Hint } from './rightsize';
 import { container, vm } from './testing';
 import { bytes, cores } from './format';
@@ -878,5 +878,30 @@ describe('partsLabel', () => {
   it("goes on a bar's label with its parts, where it has them", () => {
     expect(partsLabel('cpu', { inside: 400, outside: 5900 })).toBe(': 0.40 in containers, 5.9 outside them');
     expect(partsLabel('memory', undefined)).toBe('');
+  });
+});
+
+describe('unsavedSaid', () => {
+  const at = (h: number, m: number, day = 26) => new Date(2026, 11, day, h, m).getTime();
+  const now = at(14, 30);
+
+  it('says since when, and why', () => {
+    const what = (why: UnsavedWhy) => unsavedSaid({ since: at(14, 5), why, dropped: false }, now).what;
+    expect(what('diskFull')).toBe("History hasn't been saved since 14:05: the disk is full.");
+    expect(what('locked')).toBe("History hasn't been saved since 14:05: another program has its file locked.");
+    expect(what('notWritable')).toBe("History hasn't been saved since 14:05: its file can't be written to.");
+    expect(what('damaged')).toBe("History hasn't been saved since 14:05: its file is damaged.");
+    expect(what('other')).toBe("History hasn't been saved since 14:05.");
+  });
+
+  it('names the day when it was not today', () => {
+    expect(unsavedSaid({ since: at(23, 5, 25), why: 'other', dropped: false }, now).what).toBe("History hasn't been saved since 25 Dec at 23:05.");
+  });
+
+  it('says what is at risk, what to do where that is known, and what is lost already', () => {
+    const risk = (why: UnsavedWhy, dropped = false) => unsavedSaid({ since: at(14, 5), why, dropped }, now).risk;
+    expect(risk('diskFull')).toBe("Free some space: what's been measured since is only in memory, and lost if the app quits.");
+    expect(risk('other')).toBe("What's been measured since is only in memory, and lost if the app quits.");
+    expect(risk('diskFull', true)).toBe("Free some space: only the latest of what's been measured since still fits in memory, and it's lost if the app quits.");
   });
 });

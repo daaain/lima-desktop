@@ -10,7 +10,7 @@
 //! touched chunks in one transaction; a chunk already on disk is loaded and extended, so a restart
 //! mid-minute loses nothing that was flushed.
 
-use rusqlite::{Connection, OptionalExtension, params};
+use rusqlite::{Connection, ErrorCode, OptionalExtension, params};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -29,6 +29,9 @@ const RAW_QUERY_SPAN: i64 = 6 * HOUR;
 /// Samples kept in memory while they can't be saved: some 40 MB of them. At one a second, hours of a
 /// few containers, or half an hour of a hundred.
 const MAX_UNSAVED_ROWS: usize = 200_000;
+/// Saves failing one after another before it's said (half a minute of them): one or two may only
+/// have met another program's lock.
+const FAILED_SAVES_SAID: u32 = 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -289,6 +292,38 @@ struct Chunk {
     loaded: bool,
 }
 
+/// That nothing measured since `since` (ms) could be saved, and why.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Unsaved {
+    pub since: i64,
+    pub why: Why,
+    /// Past [`MAX_UNSAVED_ROWS`]: the oldest of what was measured since is lost already.
+    pub dropped: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Why {
+    DiskFull,
+    Locked,
+    NotWritable,
+    Damaged,
+    Other,
+}
+
+impl From<&rusqlite::Error> for Why {
+    fn from(e: &rusqlite::Error) -> Why {
+        match e.sqlite_error_code() {
+            Some(ErrorCode::DiskFull) => Why::DiskFull,
+            Some(ErrorCode::DatabaseBusy | ErrorCode::DatabaseLocked) => Why::Locked,
+            Some(ErrorCode::ReadOnly | ErrorCode::PermissionDenied | ErrorCode::CannotOpen) => Why::NotWritable,
+            Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase) => Why::Damaged,
+            _ => Why::Other,
+        }
+    }
+}
+
 pub struct Store {
     db: Connection,
     kinds: HashMap<i64, Kind>,
@@ -299,6 +334,9 @@ pub struct Store {
     seen: HashMap<i64, i64>,
     /// A sighting with no row to write it with: see [`Store::saw`].
     seen_pending: bool,
+    /// When a flush last worked, and the ones that have failed since, how many.
+    saved_at: Option<i64>,
+    failing: Option<(Unsaved, u32)>,
 }
 
 /// A series answer shaped for a chart: one timestamp axis, per metric min/max/avg arrays.
@@ -510,6 +548,8 @@ impl Store {
             dirty_raw: HashSet::new(),
             seen: HashMap::new(),
             seen_pending: false,
+            saved_at: None,
+            failing: None,
         })
     }
 
@@ -607,8 +647,16 @@ impl Store {
     /// a locked database) keeps what it couldn't write for the next, up to [`MAX_UNSAVED_ROWS`].
     pub fn flush(&mut self, now: i64) -> rusqlite::Result<()> {
         let wrote = self.write_dirty();
-        if wrote.is_err() {
-            self.forget_unsaved_past(MAX_UNSAVED_ROWS);
+        match &wrote {
+            Ok(()) => (self.saved_at, self.failing) = (Some(now), None),
+            Err(e) => {
+                let forgot = self.forget_unsaved_past(MAX_UNSAVED_ROWS);
+                let (since, dropped, failed) = match self.failing {
+                    Some((u, n)) => (u.since, u.dropped, n),
+                    None => (self.saved_at.unwrap_or(now), false, 0),
+                };
+                self.failing = Some((Unsaved { since, why: e.into(), dropped: dropped || forgot }, failed + 1));
+            }
         }
         let current_minute = now - now.rem_euclid(MINUTE);
         let current_hour = now - now.rem_euclid(HOUR);
@@ -618,8 +666,13 @@ impl Store {
         wrote
     }
 
-    /// Drop the oldest unsaved minutes until at most `max` samples are left unsaved.
-    fn forget_unsaved_past(&mut self, max: usize) {
+    /// Set while saving fails, once it has a few times in a row.
+    pub fn unsaved(&self) -> Option<Unsaved> {
+        self.failing.filter(|(_, failed)| *failed >= FAILED_SAVES_SAID).map(|(unsaved, _)| unsaved)
+    }
+
+    /// Drop the oldest unsaved minutes until at most `max` samples are left unsaved. Whether any were.
+    fn forget_unsaved_past(&mut self, max: usize) -> bool {
         let mut unsaved: Vec<(i64, i64)> = self.dirty_raw.iter().copied().collect();
         unsaved.sort_unstable_by_key(|k| std::cmp::Reverse(k.1));
         let (mut kept, mut forgotten) = (0, 0);
@@ -636,6 +689,7 @@ impl Store {
         if forgotten > 0 {
             log::warn!("too many unsaved samples to keep: forgot the oldest {forgotten}");
         }
+        forgotten > 0
     }
 
     /// Write every touched chunk without evicting anything from memory. What's unsaved is so until
@@ -1485,11 +1539,54 @@ mod tests {
         for m in 0..10 {
             noisy_minute(&mut s, vm, m);
         }
-        s.forget_unsaved_past(200);
+        assert!(!s.forget_unsaved_past(600));
+        assert!(s.forget_unsaved_past(200));
         let mut left: Vec<i64> = s.dirty_raw.iter().map(|k| k.1 / MINUTE).collect();
         left.sort_unstable();
         assert_eq!(left, [7, 8, 9]);
         assert_eq!(s.raw.len(), 3);
+    }
+
+    #[test]
+    fn a_history_that_cant_be_saved_says_so_after_a_few_tries_until_it_can() {
+        let mut s = Store::in_memory().unwrap();
+        let vm = s.entity(Kind::Vm, "a", "a", "a", 0).unwrap();
+        let bad = until_full(&mut s, vm, 0);
+        s.flush(bad * MINUTE).unwrap_err();
+        // Freed again: from here on it's known when a save last worked.
+        free_disk(&s);
+        let saved = (bad + 1) * MINUTE;
+        s.flush(saved).unwrap();
+        assert_eq!(s.unsaved(), None);
+
+        let bad = until_full(&mut s, vm, bad + 1);
+        assert_eq!(s.unsaved(), None, "one that failed may only have met a lock");
+        s.flush(bad * MINUTE + 10_000).unwrap_err();
+        assert_eq!(s.unsaved(), None);
+        s.flush(bad * MINUTE + 20_000).unwrap_err();
+        let said = s.unsaved().unwrap();
+        assert_eq!((said.why, said.dropped), (Why::DiskFull, false));
+        assert!(said.since >= saved && said.since < bad * MINUTE + 10_000, "since the last that worked");
+
+        free_disk(&s);
+        s.flush(bad * MINUTE + 30_000).unwrap();
+        assert_eq!(s.unsaved(), None);
+    }
+
+    #[test]
+    fn a_history_locked_by_another_program_says_that() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("m.db");
+        let mut s = Store::open(&path).unwrap();
+        let vm = s.entity(Kind::Vm, "a", "a", "a", 0).unwrap();
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        s.db.busy_timeout(std::time::Duration::ZERO).unwrap();
+        noisy_minute(&mut s, vm, 0);
+        for i in 1..=3 {
+            s.flush(i * 10_000).unwrap_err();
+        }
+        assert_eq!(s.unsaved().unwrap().why, Why::Locked);
     }
 
     #[test]

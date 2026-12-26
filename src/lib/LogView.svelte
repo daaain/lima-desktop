@@ -5,12 +5,14 @@
   import { tick } from 'svelte';
   import { api } from './api';
   import { inOrder } from './inOrder';
+  import { live } from './live.svelte';
   import {
     CUT_SAID, CUT_TIP, fetchedSentence, filterLog, joinEarlier, LEVELS, logCounts, logLines, logTime, mayBeEarlier, pageUntil, pieces,
     shownSentence, tokenize,
     type Level, type LogLine, type Stream, type Token,
   } from './logs';
   import { RANGES, rangeMs, theLast, type RangeKey } from './ranges';
+  import Unsaved from './Unsaved.svelte';
 
   let { vm, id, name, image }: { vm: string; id: string; name: string; image: string } = $props();
 
@@ -222,6 +224,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <dialog bind:this={dialog} class="window" aria-label={`${name}'s log`} onclose={() => move(false)} onkeydown={keys}>
   {#if full}
+    {#if live.snapshot?.unsaved}<div class="notice"><Unsaved unsaved={live.snapshot.unsaved} inside /></div>{/if}
     <div class="head">
       <h3 class="serif"><bdi>{name}</bdi></h3>
       <span class="muted"><bdi>{image}</bdi></span>
@@ -279,10 +282,11 @@
   }
   dialog.window[open] { display: flex; flex-direction: column; gap: 0.6rem; }
   .log.full { flex: 1; }
+  .notice { margin: -1.4rem -2rem 0.4rem; } /* Over the padding, to the window's edges. */
   dialog.window::backdrop { background: var(--bg); }
   .head { display: flex; align-items: baseline; gap: 0.6rem; flex-wrap: wrap; }
   .head h3 { margin: 0; font-size: 1.5rem; font-weight: 600; }
   .muted { color: var(--muted); font-size: 0.8rem; }
   :global(html:has(dialog.window[open])) { overflow: hidden; }
-  @media (max-width: 640px) { dialog.window { padding: 1rem; } }
+  @media (max-width: 640px) { dialog.window { padding: 1rem; } .notice { margin: -1rem -1rem 0; } }
 </style>

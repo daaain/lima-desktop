@@ -68,7 +68,7 @@
      line or project under it has none of its own. Only where its columns are side by side: stacked,
      it would take a sixth of a phone's height. */
   .vm-head {
-    position: sticky; top: 0; z-index: 3; background: var(--bg); cursor: pointer;
+    position: sticky; top: var(--notice, 0px); z-index: 3; background: var(--bg); cursor: pointer;
     display: grid; grid-template-columns: var(--container-columns); column-gap: 1.4rem; align-items: end;
     padding: 0.8rem 0 0.6rem; border-bottom: 1px solid var(--border); box-shadow: -1.2rem 0 0 var(--bg);
   }
@@ -90,7 +90,7 @@
   .said .label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* What the keyboard goes back up to stops clear of it, not under it: its height with a sentence of
      two lines and a stalled VM's words, and a focus ring. */
-  @media (min-width: 861px) { :global(html:has(.vm-head)) { scroll-padding-top: 8.5rem; } }
+  @media (min-width: 861px) { :global(html:has(.vm-head)) { scroll-padding-top: calc(8.5rem + var(--notice, 0px)); } }
   @media (max-width: 860px) {
     .vm-head { position: static; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); row-gap: 0.5rem; }
     .head { grid-column: 1 / -1; }

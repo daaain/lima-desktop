@@ -21,7 +21,7 @@ use crate::oom::{self, OomEvent};
 use crate::podman::{self, Container, ImageHashes, Libpod, PodmanError, RawStat};
 use crate::probe::{self, Block, Cgroup};
 use crate::stall::{self, Change, Watch};
-use crate::store::{ABSENT, CT_METRICS, HOST_METRICS, Kind, MINUTE, Store, VM_METRICS, add_sample};
+use crate::store::{ABSENT, CT_METRICS, HOST_METRICS, Kind, MINUTE, Store, Unsaved, VM_METRICS, add_sample};
 
 const LIST_EVERY: Duration = Duration::from_secs(3);
 /// How often each VM's container list is read again, at most (and at least once a stats tick).
@@ -138,6 +138,8 @@ pub struct Snapshot {
     pub lima_problem: Option<lima::LimaProblem>,
     pub updated: i64,
     pub store_bytes: i64,
+    /// Set while the history can't be saved.
+    pub unsaved: Option<Unsaved>,
     pub retention: Option<Retention>,
     /// Seconds between measurements of each running VM; the UI polls at the same pace.
     pub interval_secs: u64,
@@ -229,12 +231,17 @@ impl Collector {
         let mut list: Vec<VmLive> = vms.values().map(|v| v.live.clone()).collect();
         list.sort_by(|a, b| a.instance.name.cmp(&b.instance.name));
         let host = self.host(list.first().map(|v| Path::new(&v.instance.dir)));
+        let (store_bytes, unsaved) = {
+            let store = self.store();
+            (store.file_size().unwrap_or(0), store.unsaved())
+        };
         Snapshot {
             vms: list,
             host,
             lima_problem: self.lima_problem.lock().expect("lock").clone(),
             updated: now_ms(),
-            store_bytes: self.store().file_size().unwrap_or(0),
+            store_bytes,
+            unsaved,
             retention: Some(self.retention),
             interval_secs: self.interval_secs(),
             host_use: self.host_use.lock().expect("lock").clone(),

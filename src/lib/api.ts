@@ -151,6 +151,15 @@ export interface Host {
   disk: number;
 }
 
+export type UnsavedWhy = 'diskFull' | 'locked' | 'notWritable' | 'damaged' | 'other';
+
+/** The history can't be saved: `since` when (ms), and whether some of what was measured since is lost already. */
+export interface Unsaved {
+  since: number;
+  why: UnsavedWhy;
+  dropped: boolean;
+}
+
 export interface Snapshot {
   vms: VmLive[];
   /** Absent when it couldn't be read. */
@@ -159,6 +168,8 @@ export interface Snapshot {
   limaProblem?: LimaProblem | null;
   updated: number;
   storeBytes: number;
+  /** Set while the history can't be saved (store.rs `Unsaved`). */
+  unsaved?: Unsaved | null;
   retention?: { rawDays: number; rollupDays: number };
   /** Seconds between measurements of each running VM; the UI polls at the same pace. */
   intervalSecs?: number;
