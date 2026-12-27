@@ -454,6 +454,15 @@ test('Claude can read only the checkout, and reach no other site', () => {
   assert.ok(!WORKFLOW.includes('id-token: write'));
 });
 
+// With it on, the action prints private findings to the public log.
+test('nothing runs with debug logging', (t) => {
+  const [name, step] = [...STEPS][0];
+  assert.match(step, /if: runner\.debug == '1'/);
+  assert.equal(runner(t).step(name).status, 1);
+  // A later step that runs after a failure needs Claude's output.
+  for (const [, condition] of WORKFLOW.matchAll(/^ {8}if: (.*(?:cancelled|always)\(\).*)$/gm)) assert.match(condition, /steps\.(review|advisory-token)\.outputs/);
+});
+
 test('every action is pinned to a commit, and the prompt names the files the workflow writes', () => {
   for (const [, ref] of WORKFLOW.matchAll(/uses: \S+@(\S+)/g)) assert.match(ref, /^[0-9a-f]{40}$/);
   for (const name of ['threads.md', 'since.md', 'since.diff', 'published-advisories.md', 'libs']) {

@@ -146,7 +146,7 @@ It found one leak, now fixed. WebKit before October 2026 never frees a computed 
 
 `.github/workflows/claude-pr-review.yml` posts an advisory Claude review on each PR from this repository's own branches, and on every push to it, when it covers only what's new. The prompt is [.claude/commands/pr-review.md](./.claude/commands/pr-review.md), read from the base branch; `/pr-review 123` in Claude Code runs the same review locally, which is how to review a PR from a fork.
 
-The review reads comments anyone can write, so it gets nothing to do harm with: it reads only the checkout, reaches no other site, and has the job's own token, which can't push code. A security flaw it finds that's already on `main` is never posted. `.github/scripts/report-private-findings.sh` files it as a private vulnerability report. `tools/pr-review.test.mjs` runs the workflow's steps against a fake `gh`, and needs `jq` (macOS has it; on Linux, install it).
+The review reads comments anyone can write, so it gets nothing to do harm with: it reads only the checkout, reaches no other site, and has the job's own token, which can't push code. A security flaw it finds that's already on `main` is never posted. `.github/scripts/report-private-findings.sh` files it as a private vulnerability report. `tools/pr-review.test.mjs` runs the workflow's steps against a fake `gh`, and needs `jq` (macOS 15 and later have it; elsewhere, install it).
 
 It needs, in Settings → Secrets and variables → Actions:
 
