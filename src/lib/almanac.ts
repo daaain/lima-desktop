@@ -927,10 +927,21 @@ const UNSAVED_WHY: Record<UnsavedWhy, string> = {
   other: '',
 };
 
+/** A time of day, with its day when that isn't today. */
+function moment(at: number, now: number): string {
+  const time = clock(at, Infinity);
+  return day(at) === day(now) ? time : `${day(at)} at ${time}`;
+}
+
+/** That the history was damaged and a new one started; what it's kept as follows it. */
+export function startedAgainSaid(at: number, now: number): string {
+  const on = day(at) === day(now) ? 'at' : 'on';
+  return `The history file was damaged, so a new one was started ${on} ${moment(at, now)}. The old one is kept as`;
+}
+
 /** That the history can't be saved: `what`, why and since when; and `risk`, what quitting now would lose and what to do. */
 export function unsavedSaid(u: Unsaved, now: number): { what: string; risk: string } {
-  const time = clock(u.since, Infinity);
-  const since = day(u.since) === day(now) ? time : `${day(u.since)} at ${time}`;
+  const since = moment(u.since, now);
   const why = UNSAVED_WHY[u.why];
   const [first, rest] = u.closed
     ? ['history', `from before ${since} can't be shown, and readings since aren't being saved.`]

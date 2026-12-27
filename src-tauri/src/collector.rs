@@ -21,7 +21,9 @@ use crate::oom::{self, OomEvent};
 use crate::podman::{self, Container, ImageHashes, Libpod, PodmanError, RawStat};
 use crate::probe::{self, Block, Cgroup};
 use crate::stall::{self, Change, Watch};
-use crate::store::{ABSENT, CT_METRICS, HOST_METRICS, Kind, MINUTE, Store, Unsaved, VM_METRICS, add_sample};
+use crate::store::{
+    ABSENT, CT_METRICS, HOST_METRICS, Kind, MINUTE, StartedAgain, Store, Unsaved, VM_METRICS, add_sample,
+};
 
 const LIST_EVERY: Duration = Duration::from_secs(3);
 /// How often each VM's container list is read again, at most (and at least once a stats tick).
@@ -140,6 +142,8 @@ pub struct Snapshot {
     pub store_bytes: i64,
     /// Set while the history can't be saved.
     pub unsaved: Option<Unsaved>,
+    /// Set once the history was found damaged, in this run, and a new one started.
+    pub started_again: Option<StartedAgain>,
     pub retention: Option<Retention>,
     /// Seconds between measurements of each running VM; the UI polls at the same pace.
     pub interval_secs: u64,
@@ -231,9 +235,9 @@ impl Collector {
         let mut list: Vec<VmLive> = vms.values().map(|v| v.live.clone()).collect();
         list.sort_by(|a, b| a.instance.name.cmp(&b.instance.name));
         let host = self.host(list.first().map(|v| Path::new(&v.instance.dir)));
-        let (store_bytes, unsaved) = {
+        let (store_bytes, unsaved, started_again) = {
             let store = self.store();
-            (store.file_size().unwrap_or(0), store.unsaved())
+            (store.file_size().unwrap_or(0), store.unsaved(), store.started_again().cloned())
         };
         Snapshot {
             vms: list,
@@ -242,6 +246,7 @@ impl Collector {
             updated: now_ms(),
             store_bytes,
             unsaved,
+            started_again,
             retention: Some(self.retention),
             interval_secs: self.interval_secs(),
             host_use: self.host_use.lock().expect("lock").clone(),

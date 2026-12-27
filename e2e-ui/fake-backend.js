@@ -352,6 +352,8 @@
       limaProblem: null,
       // A test can have saving the history fail: { since, why, dropped }.
       unsaved: window.__fakeUnsaved ?? null,
+      // Or have it found damaged, and started again: { at, kept }.
+      startedAgain: window.__fakeStartedAgain ?? null,
       updated: t,
       storeBytes: 412 * MiB,
       retention: { rawDays: 7, rollupDays: 365 },

@@ -330,6 +330,48 @@ impl From<&rusqlite::Error> for Why {
     }
 }
 
+/// That the history was damaged, so was set aside for a new one: when (ms), and what it's kept as.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartedAgain {
+    pub at: i64,
+    pub kept: String,
+}
+
+/// What this run knows of an entity it was asked for ([`Store::entity`]), to have it again in a new
+/// history when the one it's in turns out damaged.
+struct Known {
+    kind: Kind,
+    vm: String,
+    key: String,
+    name: String,
+    project: Option<String>,
+    service: Option<String>,
+}
+
+/// Rename the damaged history at `path` out of the way, and SQLite's files beside it: left there,
+/// they'd be read as the new one's. What it's kept as.
+fn set_aside(path: &Path, now: i64) -> std::io::Result<PathBuf> {
+    // By the day here, as the app says when.
+    let day = chrono::DateTime::from_timestamp_millis(now)
+        .map_or_else(String::new, |t| t.with_timezone(&chrono::Local).date_naive().to_string());
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let kept = (1..)
+        .map(|n| if n == 1 { String::new() } else { format!("-{n}") })
+        .map(|nth| path.with_file_name(format!("{stem}-damaged-{day}{nth}.db")))
+        .find(|p| !p.exists())
+        .expect("one of any number is free");
+    let beside = |p: &Path, end: &str| PathBuf::from(format!("{}{end}", p.display()));
+    // The history itself last: until it has gone, the rest is still its own.
+    for end in ["-wal", "-shm", ""] {
+        match std::fs::rename(beside(path, end), beside(&kept, end)) {
+            Err(e) if !end.is_empty() && e.kind() == std::io::ErrorKind::NotFound => {}
+            done => done?,
+        }
+    }
+    Ok(kept)
+}
+
 impl Why {
     /// Why the history at `path` couldn't be opened. SQLite needs room beside the file to open it
     /// (for its shared memory), and without any only says it can't.
@@ -358,9 +400,18 @@ fn table_of(entity: i64) -> &'static str {
 
 pub struct Store {
     db: Connection,
-    /// The history's file, while it can't be opened ([`Store::open_or_keep`]); `db` is in memory.
-    closed: Option<PathBuf>,
+    /// The history's file; `None` for one only ever in memory.
+    path: Option<PathBuf>,
+    /// While the file can't be opened ([`Store::open_or_keep`]); `db` is in memory.
+    closed: bool,
     kinds: HashMap<i64, Kind>,
+    /// The entities asked for in this run, by the id each has now.
+    known: HashMap<i64, Known>,
+    /// Damage met looking an entity up, which leaves nothing to save: the next flush counts as failed.
+    lookup_damaged: bool,
+    /// Flushes failed one after another for damage.
+    damaged: u32,
+    started_again: Option<StartedAgain>,
     raw: HashMap<(i64, i64), Chunk>,
     rollup: HashMap<(i64, i64), Chunk>,
     /// The chunks of `raw` with samples not saved yet. Reads add them to what's on disk.
@@ -528,13 +579,16 @@ pub struct Summary {
 
 impl Store {
     pub fn open(path: &Path) -> rusqlite::Result<Store> {
-        Self::init(Connection::open(path)?)
+        let mut store = Self::init(Connection::open(path)?)?;
+        store.path = Some(path.to_owned());
+        Ok(store)
     }
 
     /// The history at `path`, or where it can't be opened (a full disk), one in memory that joins it
-    /// at the first flush that can open it. Everything in that one counts as not saved.
+    /// at the first flush that can open it. Everything in that one counts as not saved. A damaged one
+    /// is set aside, and a new one started.
     pub fn open_or_keep(path: &Path, now: i64) -> rusqlite::Result<Store> {
-        let e = match Self::open_in_folder(path) {
+        let e = match Self::open_or_start_again(path, now) {
             Ok(store) => return Ok(store),
             Err(e) => e,
         };
@@ -543,8 +597,77 @@ impl Store {
         let mut store = Self::in_memory()?;
         // Said at once: what was recorded before is missing from every chart.
         store.failing = Some((Unsaved { since: now, why, dropped: false, closed: true }, FAILED_SAVES_SAID));
-        store.closed = Some(path.to_owned());
+        store.path = Some(path.to_owned());
+        store.closed = true;
         Ok(store)
+    }
+
+    /// The history at `path`; a damaged one is set aside first, for a new one.
+    fn open_or_start_again(path: &Path, now: i64) -> rusqlite::Result<Store> {
+        let e = match Self::open_in_folder(path) {
+            Err(e) if Why::from(&e) == Why::Damaged => e,
+            opened => return opened,
+        };
+        match set_aside(path, now) {
+            Ok(kept) => {
+                log::warn!("the history was damaged ({e}): kept as {}, and a new one started", kept.display());
+                let mut store = Self::open(path)?;
+                store.started_again = Some(StartedAgain { at: now, kept: kept.display().to_string() });
+                Ok(store)
+            }
+            Err(moving) => {
+                log::error!("setting the damaged history aside: {moving}");
+                Err(e)
+            }
+        }
+    }
+
+    /// The history opens, but can't be saved to for damage in it: set it aside, and carry on in a new
+    /// one with what this run knows and hasn't saved. What it had that could still be read goes with
+    /// it, as nothing would be recorded from here on otherwise.
+    fn start_again(&mut self, now: i64) -> rusqlite::Result<()> {
+        let Some(path) = self.path.clone() else {
+            return Ok(());
+        };
+        // Already in memory where the file opened late, and the damage was met joining the two.
+        if !self.closed {
+            self.leave_file(now)?;
+        }
+        match set_aside(&path, now) {
+            Ok(kept) => {
+                log::warn!("the history is damaged: kept as {}, and a new one started", kept.display());
+                self.started_again = Some(StartedAgain { at: now, kept: kept.display().to_string() });
+            }
+            // Opened again as it is, to be tried again after as many failed saves.
+            Err(e) => log::error!("setting the damaged history aside: {e}"),
+        }
+        self.open_closed(now)
+    }
+
+    /// Go on in memory, with the entities this run knows. That closes the file, so it can be moved:
+    /// closing it, SQLite deletes what it knows as the files beside it, by then the new one's.
+    fn leave_file(&mut self, now: i64) -> rusqlite::Result<()> {
+        let since = self.failing.map_or(now, |(u, _)| u.since);
+        let memory = Self::in_memory()?;
+        for (&id, k) in &self.known {
+            memory.db.execute(
+                &format!(
+                    "INSERT INTO {}(id, kind, vm, key, name, first_seen, last_seen, project, service)
+                     VALUES (?1,?2,?3,?4,?5,?6,?6,?7,?8)",
+                    table_of(id)
+                ),
+                params![id, k.kind.as_str(), k.vm, k.key, k.name, since, k.project, k.service],
+            )?;
+        }
+        self.db = memory.db;
+        self.closed = true;
+        self.kinds = self.known.iter().map(|(&id, k)| (id, k.kind)).collect();
+        Ok(())
+    }
+
+    /// Set once the history has been damaged, and a new one started, in this run.
+    pub fn started_again(&self) -> Option<&StartedAgain> {
+        self.started_again.as_ref()
     }
 
     /// [`Store::open`], making the folder it goes in, which SQLite doesn't. Where that can't be made,
@@ -561,11 +684,11 @@ impl Store {
     /// Open the file that couldn't be, and carry on in it with what's in memory: the entities, all
     /// still unsaved ([`Store::entity`]), are the file's own where it has them, and the others are
     /// saved with every reading by the flush this is part of.
-    fn open_closed(&mut self) -> rusqlite::Result<()> {
-        let Some(path) = &self.closed else {
+    fn open_closed(&mut self, now: i64) -> rusqlite::Result<()> {
+        let Some(path) = self.path.as_ref().filter(|_| self.closed) else {
             return Ok(());
         };
-        let mut file = Self::open_in_folder(path)?;
+        let mut file = Self::open_or_start_again(path, now)?;
         let kills: Vec<OomEvent> =
             self.oom_events(None, i64::MIN, i64::MAX, i64::MAX as usize)?.into_iter().map(|r| r.event).collect();
         // All or none: a stall going on that was left in the file would be closed at the next try.
@@ -602,10 +725,29 @@ impl Store {
                 }
             }
         }
+        // Those that had an id in a file since set aside keep it: the collector goes on using it.
+        {
+            let mut from = self
+                .db
+                .prepare("SELECT id, kind, vm, key, name, first_seen, last_seen, project, service FROM entity")?;
+            let mut there = tx.prepare("SELECT 1 FROM entity WHERE id=?1 AND kind=?2 AND vm=?3 AND key=?4")?;
+            let mut add = tx.prepare(
+                "INSERT INTO entity(id, kind, vm, key, name, first_seen, last_seen, project, service)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)",
+            )?;
+            let mut rows = from.query([])?;
+            while let Some(r) = rows.next()? {
+                let row: Vec<rusqlite::types::Value> = (0..9).map(|i| r.get(i)).collect::<Result<_, _>>()?;
+                if !there.exists(params![row[0], row[1], row[2], row[3]])? {
+                    add.execute(rusqlite::params_from_iter(row))?;
+                }
+            }
+        }
         tx.commit()?;
         self.kinds.extend(file.kinds);
         self.db = file.db;
-        self.closed = None;
+        self.closed = false;
+        self.started_again = file.started_again.or(self.started_again.take());
         self.rename_saved(known);
         log::info!("the history is open");
         Ok(())
@@ -674,8 +816,13 @@ impl Store {
         }
         Ok(Store {
             db,
-            closed: None,
+            path: None,
+            closed: false,
             kinds,
+            known: HashMap::new(),
+            lookup_damaged: false,
+            damaged: 0,
+            started_again: None,
             raw: HashMap::new(),
             rollup: HashMap::new(),
             dirty_raw: HashSet::new(),
@@ -693,11 +840,9 @@ impl Store {
     /// flush that works, so what's measured of it meanwhile isn't lost.
     pub fn entity(&mut self, kind: Kind, vm: &str, key: &str, name: &str, now: i64) -> rusqlite::Result<i64> {
         // One not saved yet comes first: its readings are under that id until they are.
-        let known: Option<(i64, String)> = self
-            .db
-            .prepare_cached("SELECT id, name FROM entity_all WHERE kind=?1 AND vm=?2 AND key=?3 ORDER BY id LIMIT 1")?
-            .query_row(params![kind.as_str(), vm, key], |r| Ok((r.get(0)?, r.get(1)?)))
-            .optional()?;
+        let known = self.lookup(kind, vm, key);
+        self.lookup_damaged |= known.as_ref().is_err_and(|e| Why::from(e) == Why::Damaged);
+        let known = known?;
         let id = match known {
             Some((id, was)) => {
                 // Only a new name is written: finding one that's known takes no lock.
@@ -737,7 +882,25 @@ impl Store {
             }
         };
         self.kinds.insert(id, kind);
+        let known = self.known.entry(id).or_insert_with(|| Known {
+            kind,
+            vm: vm.into(),
+            key: key.into(),
+            name: String::new(),
+            project: None,
+            service: None,
+        });
+        if known.name != name {
+            known.name = name.into();
+        }
         Ok(id)
+    }
+
+    fn lookup(&self, kind: Kind, vm: &str, key: &str) -> rusqlite::Result<Option<(i64, String)>> {
+        self.db
+            .prepare_cached("SELECT id, name FROM entity_all WHERE kind=?1 AND vm=?2 AND key=?3 ORDER BY id LIMIT 1")?
+            .query_row(params![kind.as_str(), vm, key], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()
     }
 
     /// Whether any entity is still to be saved: they all are at once, but for those a file that opens
@@ -818,7 +981,16 @@ impl Store {
     /// over (older than `now`'s) are dropped from memory once written. One that fails (a full disk,
     /// a locked database) keeps what it couldn't write for the next, up to [`MAX_UNSAVED_ROWS`].
     pub fn flush(&mut self, now: i64) -> rusqlite::Result<()> {
-        let wrote = self.open_closed().and_then(|()| self.write_dirty());
+        let mut wrote = self.open_closed(now).and_then(|()| self.write_dirty());
+        if std::mem::take(&mut self.lookup_damaged) && wrote.is_ok() {
+            wrote = Err(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT), None));
+        }
+        let damaged = wrote.as_ref().is_err_and(|e| Why::from(e) == Why::Damaged);
+        self.damaged = if damaged { self.damaged + 1 } else { 0 };
+        if self.damaged >= FAILED_SAVES_SAID {
+            self.damaged = 0;
+            wrote = self.start_again(now).and_then(|()| self.write_dirty());
+        }
         match &wrote {
             Ok(()) => (self.saved_at, self.failing) = (Some(now), None),
             Err(e) => {
@@ -827,8 +999,11 @@ impl Store {
                     Some((u, n)) => (u.since, u.dropped, n),
                     None => (self.saved_at.unwrap_or(now), false, 0),
                 };
-                let why = self.closed.as_ref().map_or_else(|| e.into(), |path| Why::not_opened(e, path));
-                let unsaved = Unsaved { since, why, dropped: dropped || forgot, closed: self.closed.is_some() };
+                let why = match &self.path {
+                    Some(path) if self.closed => Why::not_opened(e, path),
+                    _ => e.into(),
+                };
+                let unsaved = Unsaved { since, why, dropped: dropped || forgot, closed: self.closed };
                 self.failing = Some((unsaved, failed + 1));
             }
         }
@@ -967,6 +1142,9 @@ impl Store {
             }
             if let Some(kind) = self.kinds.remove(old) {
                 self.kinds.insert(*id, kind);
+            }
+            if let Some(known) = self.known.remove(old) {
+                self.known.insert(*id, known);
             }
         }
         self.saved_as.extend(saved);
@@ -1481,6 +1659,9 @@ impl Store {
     /// Keep a container entity's compose project and service.
     pub fn label_entity(&mut self, id: i64, project: Option<&str>, service: Option<&str>) -> rusqlite::Result<()> {
         let id = self.current(id);
+        if let Some(known) = self.known.get_mut(&id) {
+            (known.project, known.service) = (project.map(String::from), service.map(String::from));
+        }
         let differ = "id=?1 AND (project IS NOT ?2 OR service IS NOT ?3)";
         // Looked at first: an UPDATE takes the lock, and may wait seconds for it, even to change nothing.
         let changed = self
@@ -1592,12 +1773,15 @@ impl Store {
         Ok(())
     }
 
-    /// Record how and when a stall ended.
+    /// Record how and when a stall ended; all of it, if its beginning is in a history since set aside.
     pub fn end_stall(&mut self, s: &Stall) -> rusqlite::Result<()> {
-        self.db.execute(
+        let known = self.db.execute(
             "UPDATE vm_stall SET end_ts=?3, end_reason=?4 WHERE vm=?1 AND start=?2",
             params![s.vm, s.start, s.end, s.end_reason.map(End::as_str)],
         )?;
+        if known == 0 {
+            Self::insert_stall(&self.db, s)?;
+        }
         Ok(())
     }
 
@@ -2141,15 +2325,236 @@ mod tests {
         assert!(s.entity(Kind::Vm, "a", "a", "a", 0).unwrap() > 0);
     }
 
+    /// Overwrite the first page of a table or an index in a closed history, as a disk fault might.
+    fn damage(path: &Path, name: &str) {
+        let (root, size): (u64, u64) = {
+            let db = Connection::open(path).unwrap();
+            let root = db.query_row("SELECT rootpage FROM sqlite_master WHERE name=?1", [name], |r| r.get::<_, i64>(0));
+            (root.unwrap() as u64, db.query_row("PRAGMA page_size", [], |r| r.get::<_, i64>(0)).unwrap() as u64)
+        };
+        use std::io::{Seek, SeekFrom, Write};
+        let mut file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.seek(SeekFrom::Start((root - 1) * size)).unwrap();
+        file.write_all(&vec![0xA5; size as usize]).unwrap();
+    }
+
+    /// What's in the folder of `path`, but for the history itself and SQLite's files beside it.
+    fn kept_beside(path: &Path) -> Vec<String> {
+        let own = path.file_name().unwrap().to_str().unwrap();
+        let mut names: Vec<String> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|f| f.unwrap().file_name().into_string().unwrap())
+            .filter(|n| !n.starts_with(own))
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// 27 Dec 2026, 12:00 UTC.
+    const NOON: i64 = 1_798_372_800_000;
+
+    /// What a history set aside at [`NOON`] is called, by the day it is then where the tests run.
+    fn aside(nth: &str) -> String {
+        let day = chrono::DateTime::from_timestamp_millis(NOON).unwrap().with_timezone(&chrono::Local).date_naive();
+        format!("metrics-damaged-{day}{nth}.db")
+    }
+
     #[test]
-    fn a_damaged_history_is_left_as_it_is() {
+    fn a_damaged_history_is_set_aside_as_it_is_and_a_new_one_started() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("m.db");
+        let path = dir.path().join("metrics.db");
+        for (nth, name) in [aside(""), aside("-2")].iter().enumerate() {
+            let was = format!("not a database {nth} ").repeat(1000);
+            std::fs::write(&path, &was).unwrap();
+            let mut s = Store::open_or_keep(&path, NOON).unwrap();
+            assert_eq!(s.unsaved(), None);
+            let kept = dir.path().join(name);
+            let again = s.started_again().unwrap().clone();
+            assert_eq!((again.at, again.kept), (NOON, kept.display().to_string()));
+            assert_eq!(std::fs::read_to_string(&kept).unwrap(), was);
+            let vm = s.entity(Kind::Vm, "a", "a", "a", NOON).unwrap();
+            s.ingest(vm, NOON, vm_row(1));
+            s.flush(NOON + 1000).unwrap();
+            drop(s);
+            let s = Store::open_or_keep(&path, NOON).unwrap();
+            assert_eq!(s.entities(None).unwrap().len(), 1);
+            assert!(s.started_again().is_none(), "said by the run that did it");
+        }
+    }
+
+    #[test]
+    fn a_history_damaged_in_part_is_set_aside_once_it_cant_be_saved_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("metrics.db");
+        let mut s = Store::open(&path).unwrap();
+        for i in 0..5 {
+            s.entity(Kind::Container, "a", &format!("gone{i}"), "gone", 0).unwrap();
+        }
+        let web = ct(&mut s, "a", "web", "shop-web-1", "shop", "web", 0);
+        s.ingest(web, NOON - HOUR, ct_row(1));
+        s.flush(NOON - HOUR).unwrap();
+        drop(s);
+        damage(&path, "raw");
+
+        let mut s = Store::open_or_keep(&path, NOON).unwrap();
+        assert!(s.started_again().is_none(), "it opens");
+        let web2 = ct(&mut s, "a", "web", "shop-web-1", "shop", "web", NOON);
+        assert_eq!(web2, web);
+        s.ingest(web, NOON + 1000, ct_row(5));
+        for i in 1..=2 {
+            s.flush(NOON + i * 10_000).unwrap_err();
+            assert!(s.started_again().is_none() && kept_beside(&path).is_empty());
+        }
+        let db = ct(&mut s, "a", "db", "shop-db-1", "shop", "db", NOON + 21_000);
+        s.ingest(db, NOON + 22_000, ct_row(7));
+        s.flush(NOON + 30_000).unwrap();
+        assert_eq!(s.unsaved(), None);
+        assert_eq!(s.started_again().unwrap().at, NOON + 30_000);
+        assert_eq!(kept_beside(&path)[0], aside(""));
+
+        // What this run had measured is in the new one, under the ids given out.
+        s.ingest(web, NOON + 31_000, ct_row(6));
+        s.ingest(db, NOON + 31_000, ct_row(8));
+        let new = s.entity(Kind::Container, "a", "new", "new", NOON + 32_000).unwrap();
+        s.ingest(new, NOON + 32_000, ct_row(9));
+        s.flush(NOON + 40_000).unwrap();
+        drop(s);
+        let mut s = Store::open(&path).unwrap();
+        assert_eq!(s.entities(None).unwrap().len(), 3);
+        let mut mems = |key: &str| {
+            let id = s.entity(Kind::Container, "a", key, "x", NOON).unwrap();
+            let rows = s.rows_between("raw", id, 0, i64::MAX / 2, MINUTE).unwrap();
+            rows.iter().map(|r| r.1[1]).collect::<Vec<_>>()
+        };
+        assert_eq!((mems("web"), mems("db"), mems("new")), (vec![5, 6], vec![7, 8], vec![9]));
+        assert_eq!(s.compose_entities("a", "shop", None, 0, NOON + MINUTE).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn the_files_beside_a_history_go_aside_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("metrics.db");
+        for end in ["", "-wal", "-shm"] {
+            std::fs::write(dir.path().join(format!("metrics.db{end}")), end).unwrap();
+        }
+        let kept = set_aside(&path, NOON).unwrap();
+        assert_eq!(kept, dir.path().join(aside("")));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 3);
+        for end in ["", "-wal", "-shm"] {
+            assert_eq!(std::fs::read_to_string(format!("{}{end}", kept.display())).unwrap(), end);
+        }
+    }
+
+    #[test]
+    fn a_history_damaged_as_it_runs_is_set_aside_though_nothing_waits_to_be_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("metrics.db");
+        let mut s = Store::open(&path).unwrap();
+        s.entity(Kind::Vm, "a", "a", "a", 0).unwrap();
+        s.flush(0).unwrap();
+        s.db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(())).unwrap();
+        damage(&path, "entity");
+        s.db.execute_batch("PRAGMA shrink_memory").unwrap();
+        for i in 1..=3 {
+            s.entity(Kind::Vm, "a", "a", "a", NOON).unwrap_err();
+            assert_eq!(s.flush(NOON + i * 10_000).is_ok(), i == 3);
+        }
+        assert!(s.started_again().is_some());
+        let vm = s.entity(Kind::Vm, "a", "a", "a", NOON).unwrap();
+        s.ingest(vm, NOON, vm_row(1));
+        s.flush(NOON + 40_000).unwrap();
+        assert_eq!(s.entities(None).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_history_that_opens_late_and_proves_damaged_is_set_aside_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let (path, away) = (dir.path().join("metrics.db"), dir.path().join("away.db"));
+        let mut s = Store::open(&away).unwrap();
+        s.entity(Kind::Vm, "a", "a", "a", 0).unwrap();
+        s.flush(0).unwrap();
+        drop(s);
+        damage(&away, "entity");
+        // A folder where the file should be: it can't be opened.
+        std::fs::create_dir(&path).unwrap();
+        let mut s = Store::open_or_keep(&path, NOON).unwrap();
+        let vm = s.entity(Kind::Vm, "a", "a", "a", NOON).unwrap();
+        s.ingest(vm, NOON, vm_row(1));
+        s.add_stall(&stall("a", NOON)).unwrap();
+        s.flush(NOON + 10_000).unwrap_err();
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::rename(&away, &path).unwrap();
+        for i in 2..=4 {
+            assert_eq!(s.flush(NOON + i * 10_000).is_ok(), i == 4);
+        }
+        assert_eq!((s.unsaved(), s.started_again().is_some()), (None, true));
+        assert_eq!(kept_beside(&path)[0], aside(""));
+        drop(s);
+        let mut s = Store::open(&path).unwrap();
+        let vm = s.entity(Kind::Vm, "a", "a", "a", NOON).unwrap();
+        assert_eq!(s.rows_between("raw", vm, 0, i64::MAX / 2, MINUTE).unwrap().len(), 1);
+        assert_eq!(s.stalls(None, 0, i64::MAX, 10).unwrap().len(), 1, "what was only in memory isn't lost");
+    }
+
+    #[test]
+    fn a_stall_that_ends_after_its_history_was_set_aside_is_in_the_new_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("metrics.db");
+        let mut s = Store::open(&path).unwrap();
+        s.add_stall(&stall("a", NOON)).unwrap();
+        s.start_again(NOON + 1000).unwrap();
+        s.end_stall(&ended(stall("a", NOON), Some(NOON + 5000), End::Stopped)).unwrap();
+        let stalls = s.stalls(None, 0, i64::MAX, 10).unwrap();
+        assert_eq!(stalls.iter().map(|r| r.stall.end).collect::<Vec<_>>(), [Some(NOON + 5000)]);
+    }
+
+    #[test]
+    fn only_damage_sets_a_history_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("metrics.db");
+        let mut s = Store::open(&path).unwrap();
+        let vm = s.entity(Kind::Vm, "a", "a", "a", 0).unwrap();
+        let bad = until_full(&mut s, vm, 0);
+        for i in 0..5 {
+            s.flush(bad * MINUTE + i * 10_000).unwrap_err();
+        }
+        free_disk(&s);
+        s.flush((bad + 1) * MINUTE).unwrap();
+        let other = Connection::open(&path).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        s.db.busy_timeout(std::time::Duration::ZERO).unwrap();
+        noisy_minute(&mut s, vm, bad + 2);
+        for i in 0..5 {
+            s.flush((bad + 3) * MINUTE + i * 10_000).unwrap_err();
+        }
+        assert!(s.started_again().is_none() && kept_beside(&path).is_empty());
+    }
+
+    #[test]
+    fn a_damaged_history_that_cant_be_moved_is_kept_beside_one_in_memory() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("data");
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join("metrics.db");
         std::fs::write(&path, "not a database ".repeat(1000)).unwrap();
-        let mut s = Store::open_or_keep(&path, 0).unwrap();
-        assert_eq!(s.unsaved().unwrap().why, Why::Damaged);
-        s.flush(10_000).unwrap_err();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "not a database ".repeat(1000));
+        let may = |mode| {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        may(0o555);
+        if std::fs::write(folder.join("probe"), "").is_ok() {
+            return; // Root may write anywhere.
+        }
+        let mut s = Store::open_or_keep(&path, NOON).unwrap();
+        let said = s.unsaved().unwrap();
+        assert_eq!((said.why, said.closed), (Why::Damaged, true));
+        let vm = s.entity(Kind::Vm, "a", "a", "a", NOON).unwrap();
+        s.ingest(vm, NOON, vm_row(1));
+        s.flush(NOON + 10_000).unwrap_err();
+        may(0o755);
+        s.flush(NOON + 20_000).unwrap();
+        assert_eq!((s.unsaved(), s.started_again().is_some()), (None, true));
+        assert_eq!(s.entities(None).unwrap().len(), 1);
     }
 
     #[test]

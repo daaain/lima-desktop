@@ -10,6 +10,7 @@
   import Masthead from '$lib/Masthead.svelte';
   import LimaProblem from '$lib/LimaProblem.svelte';
   import Tooltip from '$lib/Tooltip.svelte';
+  import StartedAgain from '$lib/StartedAgain.svelte';
   import Unsaved from '$lib/Unsaved.svelte';
   let { children } = $props();
   // The menu bar's popover is a window of its own that only ever shows /menubar: just the page, which
@@ -46,6 +47,7 @@
   {#if live.snapshot?.limaProblem}
     <LimaProblem problem={live.snapshot.limaProblem} staleVms={live.snapshot.vms.length} />
   {/if}
+  {#if live.snapshot?.startedAgain}<StartedAgain again={live.snapshot.startedAgain} />{/if}
   {#if live.error}
     <p class="banner">Backend: {live.error}</p>
   {/if}
