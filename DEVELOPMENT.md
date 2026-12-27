@@ -142,6 +142,26 @@ It found one leak, now fixed. WebKit before October 2026 never frees a computed 
 
 [wk-calc]: https://bugs.webkit.org/show_bug.cgi?id=325845
 
+## The Claude review
+
+`.github/workflows/claude-pr-review.yml` posts an advisory Claude review on each PR from this repository's own branches, and on every push to it, when it covers only what's new. The prompt is [.claude/commands/pr-review.md](./.claude/commands/pr-review.md), read from the base branch; `/pr-review 123` in Claude Code runs the same review locally, which is how to review a PR from a fork.
+
+The review reads comments anyone can write, so it gets nothing to do harm with: it reads only the checkout, reaches no other site, and has the job's own token, which can't push code. A security flaw it finds that's already on `main` is never posted. `.github/scripts/report-private-findings.sh` files it as a private vulnerability report. `tools/pr-review.test.mjs` runs the workflow's steps against a fake `gh`, and needs `jq` (macOS 15 and later have it; elsewhere, install it).
+
+It needs, in Settings → Secrets and variables → Actions:
+
+- secret `CLAUDE_CODE_OAUTH_TOKEN`, from `claude setup-token`
+- variable `ADVISORY_APP_CLIENT_ID` and secret `ADVISORY_APP_PRIVATE_KEY`, of a GitHub App whose only permission is "Repository security advisories: Read and write", installed on this repository alone
+
+It also needs private vulnerability reporting turned on, in Settings → Advanced Security.
+
+[This link](https://github.com/settings/apps/new?name=lima-desktop-advisories&description=Files%20the%20Claude%20PR%20review%27s%20private%20findings&url=https%3A%2F%2Fgithub.com%2Fdaaain%2Flima-desktop&public=false&webhook_active=false&repository_advisories=write) fills in the form for that app. Then generate a private key, install the app on this repository, and set both (deleting the key file afterwards):
+
+```bash
+gh variable set ADVISORY_APP_CLIENT_ID --body "<client id>"
+gh secret set ADVISORY_APP_PRIVATE_KEY < key.pem
+```
+
 ## Releasing
 
 The **Release** workflow (`.github/workflows/release.yml`) runs on a `v*` tag. It builds the macOS app as a universal `.dmg` on `macos-15-intel` (the Apple silicon queue can wait for want of runners), and the Linux `.deb` and AppImage on `ubuntu-24.04`. Linux builds on 24.04, not CI's 26.04, because a binary needs the glibc it was built against or newer. The workflow then publishes a GitHub Release with the files attached, its notes the version's section of [`CHANGELOG.md`](./CHANGELOG.md) followed by how to install. It goes out as soon as the builds pass, with no draft to look over, so do a dry run (below) first when anything in the build has changed.
