@@ -53,8 +53,8 @@ esac
 next=
 [[ "$*" != *--paginate* ]] || next=$FAKE/\${file%.json}.page2.json
 while [ $# -gt 0 ]; do [ "$1" = --jq ] && filter=$2; shift; done
-[ ! -f "$next" ] || jq -r "$filter" "$next"
 if [ -f "$FAKE/$file" ]; then jq -r "$filter" "$FAKE/$file"; else echo '[]' | jq -r "$filter"; fi
+[ ! -f "$next" ] || jq -r "$filter" "$next"
 `;
 
 /** A folder with the fakes first on PATH, and a way to run a step in it. */
@@ -255,6 +255,37 @@ for (const bad of [{ summary: 'REJECTED' }, { symbol: ['x'] }]) {
     assert.match(stdout, /::error::/);
   });
 }
+
+// They have the same fingerprint.
+test('two flaws of one type in one function are both filed', (t) => {
+  const r = runner(t);
+  r.returned({ review: '', private_findings: [FINDING, { ...FINDING, summary: 'SECRET second' }] });
+  assert.equal(r.run(`bash "${REPORT}"`).status, 0);
+  assert.match(r.read('sent'), /SECRET summary[^]*SECRET second|SECRET second[^]*SECRET summary/);
+});
+
+// grep takes each line of a pattern as one of its own.
+for (const bad of [{ path: 'Fingerprint: `a\n' }, { symbol: 'x\r\nb' }]) {
+  test(`a line break in a ${Object.keys(bad)[0]} doesn't match another finding`, (t) => {
+    const r = runner(t);
+    r.write('triage.json', [{ description: 'Fingerprint: `a::b::CWE-78`\nFingerprint: `other::b::CWE-78`' }]);
+    r.returned({ review: '', private_findings: [{ ...FINDING, path: 'x', symbol: 'b', ...bad }] });
+    assert.equal(r.run(`bash "${REPORT}"`).status, 0);
+    assert.match(JSON.parse(r.read('sent')).description, /\nFingerprint: `[^\n]+`$/);
+  });
+}
+
+test("Claude is told when the published advisories couldn't be listed", (t) => {
+  const listed = (curl, FAKE_GH_FAIL) => {
+    const r = runner(t);
+    r.fake('curl', `#!/usr/bin/env bash\n${curl}\n`);
+    assert.equal(r.step('List the published advisories', { FAKE_GH_FAIL }).status, 0);
+    return r.read('.pr-review-published-advisories.md');
+  };
+  assert.equal(listed('exit 1', ''), ''); // none
+  assert.match(listed(`echo '[{"ghsa_id": "GHSA-1"}]'`, 'advisories'), /GHSA-1/);
+  assert.match(listed('exit 22', 'advisories'), /could not be listed/);
+});
 
 test('findings that are missing, or not a list, fail the step', (t) => {
   const r = runner(t);

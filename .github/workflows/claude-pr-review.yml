@@ -88,6 +88,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -o pipefail
           url="repos/$GITHUB_REPOSITORY/security-advisories?state=published&per_page=100"
           fmt='.[] | "## \(.ghsa_id): \(.summary)\n\n\(.description)\n"'
           gh api --paginate "$url" --jq "$fmt" > .pr-review-published-advisories.md 2>/dev/null \
