@@ -452,25 +452,27 @@ export function stackChart(
   const area = (upper: (i: number) => number, lower: (i: number) => number) =>
     runs.map(([a, b]) => `M${[...edge(upper, a, b), ...edge(lower, a, b).reverse()].join('L')}Z`).join('');
 
-  // The line between a band and the one under it covers half its own width of that one: as wide as it
-  // is at its thinnest, so that half is left. Never less than a hairline, nor for one with nothing there.
-  const gapOver = (upper: (i: number) => number, lower: (i: number) => number) => {
+  // The line under a band covers half its own width of what's there: as wide as that is at its thinnest,
+  // so that half is left, and never less than a hairline. In each bucket that's the nearest under it with
+  // anything there: one that has stopped has no height, and the line is then on the next one down.
+  const gapOver = (under: number) => {
     let thinnest = Infinity;
     for (const [a, b] of runs) for (let i = a; i <= b; i++) {
-      const h = ((upper(i) - lower(i)) / scale) * o.height;
-      if (h > 0) thinnest = Math.min(thinnest, h);
+      const levels = [...cum[i], wiredTop[i]];
+      let j = under;
+      while (j > 0 && !(levels[j] > levels[j - 1])) j--;
+      if (j > 0) thinnest = Math.min(thinnest, ((levels[j] - levels[j - 1]) / scale) * o.height);
     }
     return +Math.min(2, Math.max(0.6, thinnest)).toFixed(1);
   };
-  const vm = (j: number) => gapOver((i) => cum[i][j + 1], (i) => cum[i][j]);
 
   const k = ls.length;
   return {
-    bands: ls.map((l, j) => ({ name: l.name, shade: j % SHADES, gap: j ? vm(j - 1) : 2, d: area((i) => cum[i][j + 1], (i) => cum[i][j]) })),
+    bands: ls.map((l, j) => ({ name: l.name, shade: j % SHADES, gap: gapOver(j), d: area((i) => cum[i][j + 1], (i) => cum[i][j]) })),
     wired: stack.wired ? area((i) => wiredTop[i], (i) => cum[i][k]) : null,
-    wiredGap: k ? vm(k - 1) : 2,
+    wiredGap: gapOver(k),
     rest: area((i) => restTop[i], (i) => wiredTop[i]),
-    restGap: stack.wired ? gapOver((i) => wiredTop[i], (i) => cum[i][k]) : k ? vm(k - 1) : 2,
+    restGap: gapOver(k + 1),
     top: runs.map(([a, b]) => `M${edge((i) => cum[i][k], a, b).join('L')}`).join(''),
   };
 }

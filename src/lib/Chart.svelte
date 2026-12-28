@@ -12,7 +12,7 @@
   import { onDestroy, untrack } from 'svelte';
   import type { Series } from './api';
   import { theme } from './theme.svelte';
-  import { chartName, chartSummary, intervalPhrase, momentSaid, momentWidth, readingSaid } from './almanac';
+  import { averageSaid, chartName, chartSummary, intervalPhrase, momentSaid, momentWidth, readingSaid } from './almanac';
   import { highestAt, latestMeasured, marksAt, measuredMoments, momentFor, nearestMoment } from './chart';
   import type { Marker } from './oom';
   import type { RangeKey } from './ranges';
@@ -154,12 +154,6 @@
   const when = (t: number) =>
     new Date(t * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
-  /** An average as the legend has it, with the highest it's of where that reads differently: the band's top, which is drawn too pale to go by. */
-  function averaged(v: number | null, highest: number | null | undefined): string {
-    if (v == null) return '–';
-    return highest == null || format(highest) === format(v) ? format(v) : `${format(v)}, up to ${format(highest)}`;
-  }
-
   /** The plotted columns, and what draws them: the lines found in `d`, each a band and its average. */
   function shape(d: Series) {
     const xs = d.ts.map((t) => t / 1000);
@@ -182,7 +176,7 @@
       series.push(
         { label: `${line.label} max`, stroke: 'transparent', points: { show: false }, value: (_u, v) => (v == null ? '–' : format(v)) },
         { label: `${line.label} min`, stroke: 'transparent', points: { show: false }, value: (_u, v) => (v == null ? '–' : format(v)) },
-        { label: line.label, stroke: c, width: 1.5, dash: drawn, points: { show: false }, value: (u, v, _i, at) => averaged(v, at == null ? null : u.data[base][at]) },
+        { label: line.label, stroke: c, width: 1.5, dash: drawn, points: { show: false }, value: (u, v, _i, at) => averageSaid(v, at == null ? null : u.data[base][at], format) },
       );
       bands.push({ series: [base, base + 1], fill: alpha(c, 0.28) });
     }

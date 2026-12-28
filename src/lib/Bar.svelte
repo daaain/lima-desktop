@@ -34,7 +34,7 @@
   <span class="notch" style:left="25%"></span><span class="notch" style:left="50%"></span><span class="notch" style:left="75%"></span>
   <!-- Where the strongest part ends inside the fill, a notch like the quarters' parts it from the rest:
        in dark mode the two are close in lightness (near-white on light grey). And where a VM's
-       containers end and its other processes begin, as past three quarters the two are close as well: there, unseen, while
+       containers end and its other processes begin, at any fill, as past three quarters the two are close as well: there, unseen, while
        there's nothing to part, so that it's in its place when there is. -->
   {#if inside != null}<span class="notch cut" class:none={!(inside > 0 && inside < pct && others)} style:left={`${clamp(inside)}%`}></span>{/if}
   {#if own != null && own > 0 && own < pct}<span class="notch cut" style:left={`${clamp(own)}%`}></span>{/if}

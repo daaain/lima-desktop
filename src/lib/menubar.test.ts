@@ -416,6 +416,10 @@ describe('stackChart', () => {
     const c = stackChart(stackOf({ wired: [5, 5] }), [layer('a', [20, 20]), layer('b', [1, 8]), layer('c', [0, 0.1])], at)!;
     expect(c.bands.map((b) => b.gap)).toEqual([2, 2, 1]);
     expect([c.wiredGap, c.restGap]).toEqual([0.6, 2]);
+    // Where that one has nothing (a VM since stopped), what's under it counts: d is on b in the first bucket, the rest on b in both.
+    const stopped = [layer('a', [20, 20]), layer('b', [1, 1]), layer('c', [0, 8])];
+    expect(stackChart(stackOf({}), [...stopped, layer('d', [5, 5])], at)!.bands.map((b) => b.gap)).toEqual([2, 2, 1, 1]);
+    expect(stackChart(stackOf({}), stopped, at)!.restGap).toBe(1);
   });
 });
 

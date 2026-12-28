@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   bandPeak, bandRise, containersHeadline, containersSentence, countWord, projectSaid, exitedSentence, startedAgainSaid, fullWindow, holdsSentence, intervalPhrase, ownLimit, pressureSentence, rowMemory, unsavedSaid,
-  restartNote, runsSentence, stretchSaid, sketchCard, sketchLabel, shareCard, shareLabel, bandAverage, chartName, chartSummary, momentSaid, readingSaid, containersPart, partSaid, partsLabel, memoryFlags, memoryTip, cpuTip, fleetHeadline, hostBar, hostRamSentence, quarters, selfMemory, vzMemoryNote, share, shareChart, sketch, unusedHeadline, unusedLede, vmHeadline, vmSentence, vmHeadMemory, stalledSaid,
+  restartNote, runsSentence, stretchSaid, sketchCard, sketchLabel, shareCard, shareLabel, bandAverage, averageSaid, chartName, chartSummary, momentSaid, readingSaid, containersPart, partSaid, partsLabel, memoryFlags, memoryTip, cpuTip, fleetHeadline, hostBar, hostRamSentence, quarters, selfMemory, vzMemoryNote, share, shareChart, sketch, unusedHeadline, unusedLede, vmHeadline, vmSentence, vmHeadMemory, stalledSaid,
 } from './almanac';
 import type { Latest, Unsaved, UnsavedWhy } from './api';
 import type { Hint } from './rightsize';
@@ -280,6 +280,18 @@ describe('what a chart says without being seen', () => {
     expect(readingSaid({ when: '13:32', lines: [{ label: 'used', value: '3.0 GiB', highest: '6.0 GiB' }], marks: [] })).toBe('13:32: used 3.0 GiB, up to 6.0 GiB, its highest');
     expect(readingSaid({ when: '13:32', lines: [{ label: 'used', value: '6.0 GiB', highest: '6.0 GiB' }], marks: [] })).toBe('13:32: used 6.0 GiB');
     expect(readingSaid({ when: '13:32', end: 'earliest', lines: lines.slice(0, 1), marks: [] })).toBe('Earliest, 13:32: used 3.0 GiB');
+  });
+});
+
+describe('averageSaid', () => {
+  const said = (v: number) => `${v.toFixed(1)} cores`;
+  it('has the highest beside the average, where the two read differently', () => {
+    expect(averageSaid(2.3, 2.4, said)).toBe('2.3 cores, up to 2.4 cores');
+    expect(averageSaid(2.31, 2.34, said)).toBe('2.3 cores');
+  });
+  it('is the average alone at no moment, and a dash without one', () => {
+    expect(averageSaid(2.3, null, said)).toBe('2.3 cores');
+    expect(averageSaid(null, 2.4, said)).toBe('–');
   });
 });
 
