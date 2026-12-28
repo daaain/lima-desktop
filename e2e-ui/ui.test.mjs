@@ -4042,6 +4042,64 @@ test('A history found damaged and started again is said on every page until put 
   await close();
 });
 
+/** Contrast (WCAG 2) of each colour with the page's own, `--bg`, as the browser paints them. */
+const onPage = (page, colours) => page.evaluate((list) => {
+  const ctx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
+  const light = (c) => {
+    ctx.fillStyle = c;
+    ctx.fillRect(0, 0, 1, 1);
+    const [r, g, b] = [...ctx.getImageData(0, 0, 1, 1).data].map((v) => ((v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b + 0.05;
+  };
+  const bg = light(getComputedStyle(document.body).backgroundColor);
+  return list.map((c) => Math.max(light(c), bg) / Math.min(light(c), bg));
+}, colours);
+
+for (const dark of [false, true]) {
+  for (const warm of [false, true]) {
+    test(`The popover's VMs stand out from the page and from the next in line${warm ? ', warning' : ''}${dark ? ', dark' : ''}`, async () => {
+      const { page, errors, close } = await open('/menubar?tab=mem', {
+        dark, width: 396, height: 900, init: warm ? 'window.__fakeSettings.menuBar.warn.memoryPct = 5;' : undefined,
+      });
+      await page.locator('svg path.band.vm').nth(4).waitFor();
+      if (warm) await page.locator('.popover.warm').waitFor();
+      const shades = await page.locator('.row[data-vm] .sw').evaluateAll((els) => els.map((e) => getComputedStyle(e).backgroundColor));
+      assert.equal(shades.length, 5);
+      assert.deepEqual(await page.locator('svg path.band.vm').evaluateAll((els) => els.map((e) => getComputedStyle(e).fill)), shades, 'the key is the bands\' own');
+      const ratios = await onPage(page, shades);
+      assert.ok(Math.min(...ratios) >= 3, `on the page: ${ratios.map((r) => r.toFixed(2))}`);
+      const next = ratios.slice(1).map((r, i) => Math.max(r, ratios[i]) / Math.min(r, ratios[i]));
+      assert.ok(Math.min(...next) >= 1.7, `each against the one before: ${next.map((r) => r.toFixed(2))}`);
+      assert.deepEqual(errors, []);
+      await close();
+    });
+  }
+}
+
+test("A chart's lines are told apart without their colours, and its legend says the highest each average is of", async () => {
+  const { page, errors, close } = await open('/vm/atlas');
+  const lines = (n) => page.locator('.chart').nth(n).locator('.u-series').filter({ visible: true }).evaluateAll((els) =>
+    els.map((e) => [e.querySelector('.u-label').textContent, getComputedStyle(e.querySelector('.u-marker') ?? e).borderTopStyle]));
+  await page.locator('.chart').nth(2).locator('.u-legend').waitFor();
+  assert.deepEqual((await lines(0)).slice(1), [['used in the guest', 'solid'], ['RAM on your computer', 'dashed']]);
+  assert.deepEqual((await lines(2)).slice(1), [['cpu', 'solid'], ['memory, some', 'dashed'], ['memory, all', 'dotted']]);
+  const used = page.locator('.chart').first().locator('.u-series').nth(3).locator('.u-value');
+  await page.waitForFunction((el) => /^[\d.]+ GiB, up to [\d.]+ GiB$/.test(el.textContent), await used.elementHandle());
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test('Past three quarters, a notch parts a VM\'s containers from its other processes on its memory bar', async () => {
+  const { page, errors, close } = await open('/');
+  const bar = page.locator('article', { hasText: 'atlas' }).first().locator('.bar.hot').first();
+  await bar.waitFor();
+  await still(page);
+  const [inside, cut] = await Promise.all(['.inside', '.notch.cut'].map((s) => bar.locator(s).boundingBox()));
+  assert.ok(Math.abs(cut.x + cut.width / 2 - (inside.x + inside.width)) < 1);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
 test('The full-window log gives focus back to its Full window button as it closes, by Escape or its own button', async () => {
   const { page, errors, close } = await open('/containers');
   const line = page.locator('.line', { has: page.locator('.name', { hasText: /^frontend/ }) }).first();

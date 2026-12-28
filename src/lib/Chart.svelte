@@ -74,6 +74,9 @@
     return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || '#888';
   }
 
+  // The first line whole, the next dashed, the third dotted: told apart without their hues.
+  const DASHES: { drawn?: number[]; key: string }[] = [{ key: 'solid' }, { drawn: [7, 3], key: 'dashed' }, { drawn: [2, 2.5], key: 'dotted' }];
+
   function alpha(color: string, a: number): string {
     const m = color.match(/^#([0-9a-f]{6})$/i);
     if (!m) return color;
@@ -151,6 +154,12 @@
   const when = (t: number) =>
     new Date(t * 1000).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
+  /** An average as the legend has it, with the highest it's of where that reads differently: the band's top, which is drawn too pale to go by. */
+  function averaged(v: number | null, highest: number | null | undefined): string {
+    if (v == null) return '–';
+    return highest == null || format(highest) === format(v) ? format(v) : `${format(v)}, up to ${format(highest)}`;
+  }
+
   /** The plotted columns, and what draws them: the lines found in `d`, each a band and its average. */
   function shape(d: Series) {
     const xs = d.ts.map((t) => t / 1000);
@@ -166,15 +175,16 @@
       const scale = (v: number | null) => (v == null ? null : v * k);
       const c = cssVar(line.color);
       const base = cols.length;
+      const { drawn } = DASHES[readCols.length % DASHES.length];
       cols.push(band.max.map(scale), band.min.map(scale), band.avg.map(scale));
       measuredCols.push(base, base + 1, base + 2);
       readCols.push({ label: line.label, col: base + 2, max: base });
       series.push(
         { label: `${line.label} max`, stroke: 'transparent', points: { show: false }, value: (_u, v) => (v == null ? '–' : format(v)) },
         { label: `${line.label} min`, stroke: 'transparent', points: { show: false }, value: (_u, v) => (v == null ? '–' : format(v)) },
-        { label: line.label, stroke: c, width: 1.5, points: { show: false }, value: (_u, v) => (v == null ? '–' : format(v)) },
+        { label: line.label, stroke: c, width: 1.5, dash: drawn, points: { show: false }, value: (u, v, _i, at) => averaged(v, at == null ? null : u.data[base][at]) },
       );
-      bands.push({ series: [base, base + 1], fill: alpha(c, 0.18) });
+      bands.push({ series: [base, base + 1], fill: alpha(c, 0.28) });
     }
     if (ceiling != null) {
       cols.push(xs.map(() => ceiling));
@@ -198,7 +208,11 @@
       series,
       bands,
       // Beside the plot, not in it: what's inside a slider (the plot, below) isn't read on its own.
-      legend: { show: true, live: true, mount: (_u, table) => legendHost.append(table) },
+      legend: {
+        show: true, live: true, mount: (_u, table) => legendHost.append(table),
+        // As each line is drawn: every third is an average, the only ones shown.
+        markers: { dash: (_u, i) => (DASHES[(Math.floor(i / 3) - 1) % DASHES.length]?.key ?? 'solid') as never },
+      },
       // Every chart on screen shares one time axis: hovering one reads the same moment off them all
       // (matched by time, not position, so charts of different ranges still agree).
       cursor: { drag: { x: false, y: false }, sync: { key: SYNC_KEY }, bind: { mousemove: pointerMoved, mouseleave: pointerLeft } },
@@ -426,10 +440,12 @@
   .plot:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; /* clear of the legend right under it */ }
   .hidden { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
   :global(.u-legend) { font-size: 0.72rem; color: var(--fg); font-variant-numeric: tabular-nums; }
+  /* A piece of the line itself, not a box. */
+  :global(.u-legend.u-inline .u-marker) { height: 0; width: 1.5rem; border-width: 2px 0 0 !important; background: none !important; }
   /* Each value keeps its width whether the cursor is on the plot or not, so hovering never
      re-wraps the legend and pushes the page about. */
   :global(.u-legend.u-inline tr) { white-space: nowrap; }
-  :global(.u-legend.u-inline .u-value) { min-width: 6.5em; text-align: left; }
+  :global(.u-legend.u-inline .u-value) { min-width: 12em; text-align: left; }
   :global(.u-legend.u-inline .u-series:first-child .u-value) { min-width: 8.5em; }
   :global(.u-legend .u-series:nth-child(3n + 2)), :global(.u-legend .u-series:nth-child(3n + 3)) { display: none; }
 </style>

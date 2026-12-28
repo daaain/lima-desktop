@@ -184,7 +184,7 @@
       <p class="note">The share of time work waited: "some" is at least one task, "all" every task at once.</p>
     </div>
     <Chart label="Pressure" whose={inst.name} over={seriesOver} data={series} format={(v) => `${v.toFixed(1)} %`}
-      lines={[{ key: 'psi_mem_some', label: 'memory, some', color: '--series-2', scale: 0.1 }, { key: 'psi_mem_full', label: 'memory, all', color: '--series-3', scale: 0.1 }, { key: 'psi_cpu_some', label: 'cpu', color: '--series-1', scale: 0.1 }]} />
+      lines={[{ key: 'psi_cpu_some', label: 'cpu', color: '--series-1', scale: 0.1 }, { key: 'psi_mem_some', label: 'memory, some', color: '--series-2', scale: 0.1 }, { key: 'psi_mem_full', label: 'memory, all', color: '--series-3', scale: 0.1 }]} />
   </figure>
   <figure>
     <div class="above">
