@@ -63,7 +63,7 @@ This bears on the chart question: if a row opens into its detail, the opener sho
 | Mark | Light | Dark |  |
 | --- | --- | --- | --- |
 | Popover legend swatches vs page: the only key from row to band by eye (also 1.4.1) | 1.2–2.0 | 1.4–2.0 | **fixed:** each shade is at least 3:1 (a browser test holds them to it); what's free has an outline |
-| Popover: adjacent VM shades; wired vs everything else; last VM vs hatch | 1.2–1.8; 1.14; 1.16 | 1.3–1.7; 1.19; 1.15 | **fixed:** dark and pale by turns, so at least 1.7 from one to the next, with a line of the page between them, which each is 3:1 against: five shades 3:1 from each other don't fit between black and white. The hatches are 3:1 on their ground, and one is crossed |
+| Popover: adjacent VM shades; wired vs everything else; last VM vs hatch | 1.2–1.8; 1.14; 1.16 | 1.3–1.7; 1.19; 1.15 | **fixed:** dark and pale by turns, so at least 1.7 from one to the next, with a line of the page between them, which each is 3:1 against: six shades 3:1 from each other don't fit between black and white. The hatches are 3:1 on their ground, and one is crossed |
 | uPlot series told apart by hue alone (VM page) | 1.1–1.3 | 1.1 | **fixed:** solid, dashed and dotted, in the legend too |
 | uPlot min–max band vs page (min/max shown nowhere else) | 1.3 | 1.4 | **fixed** in words: the legend says the highest each average is of. The band is a little stronger; its lowest is still only drawn |
 | Bar hot `.others` vs hot `.inside` | 2.65 | 2.89 | **fixed:** a notch in the page's colour between them |

@@ -370,18 +370,21 @@ export function insideTip(l: Layer): string {
 
 /** The stacked chart's shapes: path data in a `width` × `height` box. */
 export interface StackChart {
-  /** Each VM's band, bottom first, as `layers` ordered them; `shade` picks its colour. */
-  bands: { name: string; shade: number; d: string }[];
+  /** Each VM's band, bottom first, as `layers` ordered them; `shade` picks its colour, and `gap` is how
+   * wide a line of the page's colour is centred on its edges, under its own fill. */
+  bands: { name: string; shade: number; gap: number; d: string }[];
   /** Memory's wired part, from the VMs' top, kept under the computer's use; null without it. */
   wired: string | null;
+  wiredGap: number;
   /** Everything else, from the VMs' top (or wired memory's) to the computer's use. */
   rest: string;
+  restGap: number;
   /** The line along the top of the VMs. */
   top: string;
 }
 
-/** How many shades the VMs' bands cycle through. */
-export const SHADES = 5;
+/** How many shades the VMs' bands cycle through: dark and pale by turns, so an even number, or two alike would meet as they come round. */
+export const SHADES = 6;
 
 /**
  * The stack as areas: each bucket where the computer's use was measured is a column (its value
@@ -449,11 +452,25 @@ export function stackChart(
   const area = (upper: (i: number) => number, lower: (i: number) => number) =>
     runs.map(([a, b]) => `M${[...edge(upper, a, b), ...edge(lower, a, b).reverse()].join('L')}Z`).join('');
 
+  // The line between a band and the one under it covers half its own width of that one: as wide as it
+  // is at its thinnest, so that half is left. Never less than a hairline, nor for one with nothing there.
+  const gapOver = (upper: (i: number) => number, lower: (i: number) => number) => {
+    let thinnest = Infinity;
+    for (const [a, b] of runs) for (let i = a; i <= b; i++) {
+      const h = ((upper(i) - lower(i)) / scale) * o.height;
+      if (h > 0) thinnest = Math.min(thinnest, h);
+    }
+    return +Math.min(2, Math.max(0.6, thinnest)).toFixed(1);
+  };
+  const vm = (j: number) => gapOver((i) => cum[i][j + 1], (i) => cum[i][j]);
+
   const k = ls.length;
   return {
-    bands: ls.map((l, j) => ({ name: l.name, shade: j % SHADES, d: area((i) => cum[i][j + 1], (i) => cum[i][j]) })),
+    bands: ls.map((l, j) => ({ name: l.name, shade: j % SHADES, gap: j ? vm(j - 1) : 2, d: area((i) => cum[i][j + 1], (i) => cum[i][j]) })),
     wired: stack.wired ? area((i) => wiredTop[i], (i) => cum[i][k]) : null,
+    wiredGap: k ? vm(k - 1) : 2,
     rest: area((i) => restTop[i], (i) => wiredTop[i]),
+    restGap: stack.wired ? gapOver((i) => wiredTop[i], (i) => cum[i][k]) : k ? vm(k - 1) : 2,
     top: runs.map(([a, b]) => `M${edge((i) => cum[i][k], a, b).join('L')}`).join(''),
   };
 }

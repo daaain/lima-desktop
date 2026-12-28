@@ -4058,13 +4058,20 @@ const onPage = (page, colours) => page.evaluate((list) => {
 for (const dark of [false, true]) {
   for (const warm of [false, true]) {
     test(`The popover's VMs stand out from the page and from the next in line${warm ? ', warning' : ''}${dark ? ', dark' : ''}`, async () => {
+      // Seven of them, so that the shades come round again.
       const { page, errors, close } = await open('/menubar?tab=mem', {
-        dark, width: 396, height: 900, init: warm ? 'window.__fakeSettings.menuBar.warn.memoryPct = 5;' : undefined,
+        dark, width: 396, height: 1100, init: `${warm ? 'window.__fakeSettings.menuBar.warn.memoryPct = 5;' : ''}
+          window.__fakeAnswer = (cmd, args, answer) => {
+            const more = (vms, named) => { const last = vms.find((v) => named(v) === 'ember'); return [...vms, ...['fern', 'grove'].map((n) => [last, n])]; };
+            if (cmd === 'snapshot') return { ...answer, vms: more(answer.vms, (v) => v.instance.name).map((v) => Array.isArray(v) ? { ...v[0], instance: { ...v[0].instance, name: v[1] } } : v) };
+            if (cmd === 'host_stack') return Promise.resolve(answer).then((a) => ({ ...a, vms: more(a.vms, (v) => v.name).map((v) => Array.isArray(v) ? { ...v[0], name: v[1] } : v) }));
+            return answer;
+          };`,
       });
-      await page.locator('svg path.band.vm').nth(4).waitFor();
+      await page.locator('svg path.band.vm').nth(6).waitFor();
       if (warm) await page.locator('.popover.warm').waitFor();
       const shades = await page.locator('.row[data-vm] .sw').evaluateAll((els) => els.map((e) => getComputedStyle(e).backgroundColor));
-      assert.equal(shades.length, 5);
+      assert.equal(shades.length, 7);
       assert.deepEqual(await page.locator('svg path.band.vm').evaluateAll((els) => els.map((e) => getComputedStyle(e).fill)), shades, 'the key is the bands\' own');
       const ratios = await onPage(page, shades);
       assert.ok(Math.min(...ratios) >= 3, `on the page: ${ratios.map((r) => r.toFixed(2))}`);
