@@ -340,8 +340,8 @@ describe('stackChart', () => {
   it('stacks the VMs from the bottom, everything else above, each bucket held across itself', () => {
     const c = stackChart(stackOf({}), [layer('a', [20, 40]), layer('b', [10, 10])], at)!;
     expect(c.bands).toEqual([
-      { name: 'a', shade: 0, d: 'M0,80L25,80L75,60L100,60L100,100L75,100L25,100L0,100Z' },
-      { name: 'b', shade: 1, d: 'M0,70L25,70L75,50L100,50L100,60L75,60L25,80L0,80Z' },
+      { name: 'a', shade: 0, gap: 2, d: 'M0,80L25,80L75,60L100,60L100,100L75,100L25,100L0,100Z' },
+      { name: 'b', shade: 1, gap: 2, d: 'M0,70L25,70L75,50L100,50L100,60L75,60L25,80L0,80Z' },
     ]);
     expect(c.rest).toBe('M0,50L25,50L75,40L100,40L100,50L75,50L25,70L0,70Z');
     expect(c.top).toBe('M0,70L25,70L75,50L100,50');
@@ -386,8 +386,8 @@ describe('stackChart', () => {
     // Used 50 then 60; the VMs 60 + 40 = 100 in the first bucket, which shrinks by half, and 30 + 20 in the second, which fits.
     const c = stackChart(stackOf({ wired: [5, 5] }), [layer('a', [60, 30]), layer('b', [40, 20])], at)!;
     expect(c.bands).toEqual([
-      { name: 'a', shade: 0, d: 'M0,70L25,70L75,70L100,70L100,100L75,100L25,100L0,100Z' },
-      { name: 'b', shade: 1, d: 'M0,50L25,50L75,50L100,50L100,70L75,70L25,70L0,70Z' },
+      { name: 'a', shade: 0, gap: 2, d: 'M0,70L25,70L75,70L100,70L100,100L75,100L25,100L0,100Z' },
+      { name: 'b', shade: 1, gap: 2, d: 'M0,50L25,50L75,50L100,50L100,70L75,70L25,70L0,70Z' },
     ]);
     // The top is the computer's use, not the VMs' 100; nothing is left for wired memory or the rest there.
     expect(c.top).toBe('M0,50L25,50L75,50L100,50');
@@ -407,8 +407,19 @@ describe('stackChart', () => {
   });
 
   it('cycles the shades', () => {
-    const ls = ['a', 'b', 'c', 'd', 'e', 'f'].map((n) => layer(n, [1, 1]));
-    expect(stackChart(stackOf({}), ls, at)!.bands.map((b) => b.shade)).toEqual([0, 1, 2, 3, 4, 0]);
+    const ls = ['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((n) => layer(n, [1, 1]));
+    expect(stackChart(stackOf({}), ls, at)!.bands.map((b) => b.shade)).toEqual([0, 1, 2, 3, 4, 5, 0]);
+  });
+
+  it('parts a band from the one under it by no more than leaves half of that one', () => {
+    // On a scale of a pixel to each unit: b is 1 at its thinnest (not counting where it has nothing), c a sliver.
+    const c = stackChart(stackOf({ wired: [5, 5] }), [layer('a', [20, 20]), layer('b', [1, 8]), layer('c', [0, 0.1])], at)!;
+    expect(c.bands.map((b) => b.gap)).toEqual([2, 2, 1]);
+    expect([c.wiredGap, c.restGap]).toEqual([0.6, 2]);
+    // Where that one has nothing (a VM since stopped), what's under it counts: d is on b in the first bucket, the rest on b in both.
+    const stopped = [layer('a', [20, 20]), layer('b', [1, 1]), layer('c', [0, 8])];
+    expect(stackChart(stackOf({}), [...stopped, layer('d', [5, 5])], at)!.bands.map((b) => b.gap)).toEqual([2, 2, 1, 1]);
+    expect(stackChart(stackOf({}), stopped, at)!.restGap).toBe(1);
   });
 });
 

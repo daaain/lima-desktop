@@ -232,11 +232,11 @@
         <defs aria-hidden="true">
           <pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
             <rect width="4" height="4" style="fill: var(--track)" />
-            <line x1="0" y1="0" x2="0" y2="4" style="stroke: var(--soft)" stroke-width="2" />
+            <line x1="0" y1="0" x2="0" y2="4" style="stroke: var(--hatch)" stroke-width="2" />
           </pattern>
           <pattern id="cross" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
             <rect width="4" height="4" style="fill: var(--track)" />
-            <path d="M0,0V4M0,0H4" style="stroke: var(--soft)" stroke-width="2" />
+            <path d="M0,0V4M0,0H4" style="stroke: var(--hatch)" stroke-width="2" />
           </pattern>
           <pattern id="hatch-lit" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
             <rect width="4" height="4" style="fill: var(--track)" />
@@ -245,19 +245,19 @@
         </defs>
         <rect class="free" aria-hidden="true" width={width || 1} height={HEIGHT} />
         <!-- What a screen reader hears of a band as the arrows come to it. -->
-        {#snippet band(key: string, looks: string, d: string, tip: string)}
+        {#snippet band(key: string, looks: string, d: string, gap: number, tip: string)}
           {@const o = bands.find((b) => b.key === key)}
-          <path class="band {looks}" class:hl={lit === key} {d} data-tip={tip} data-lit={key}
+          <path class="band {looks}" class:hl={lit === key} {d} style:stroke-width={gap} data-tip={tip} data-lit={key}
             role="option" id={bandId(key)} aria-selected={arrows.at === key} aria-label={o && arrows.said(o)} />
         {/snippet}
         {#if chart}
           {#each chart.bands as b (b.name)}
-            {@render band(vmBand(b.name), `vm shade-${b.shade}`, b.d, b.name)}
+            {@render band(vmBand(b.name), `vm shade-${b.shade}`, b.d, b.gap, b.name)}
           {/each}
           {#if chart.wired}
-            {@render band('wired', 'wired', chart.wired, `${WIRED.name}: ${WIRED.aside}`)}
+            {@render band('wired', 'wired', chart.wired, chart.wiredGap, `${WIRED.name}: ${WIRED.aside}`)}
           {/if}
-          {@render band('rest', 'rest', chart.rest, 'everything else')}
+          {@render band('rest', 'rest', chart.rest, chart.restGap, 'everything else')}
           <path class="line" aria-hidden="true" d={chart.top} />
         {/if}
       </svg>
@@ -368,18 +368,20 @@
   .popover { padding: 16px; display: grid; gap: 0; }
   .notice { margin: -16px -16px 14px; }
 
-  /* The VMs' bands: shades of the bar's colour toward the page, or of the warning's past three
-     quarters. The same classes colour the legend's swatches. */
-  .shade-0 { --shade: var(--bar); }
-  .shade-1 { --shade: color-mix(in oklab, var(--bar) 76%, var(--bg)); }
-  .shade-2 { --shade: color-mix(in oklab, var(--bar) 58%, var(--bg)); }
-  .shade-3 { --shade: color-mix(in oklab, var(--bar) 44%, var(--bg)); }
-  .shade-4 { --shade: color-mix(in oklab, var(--bar) 34%, var(--bg)); }
-  .warm .shade-0 { --shade: var(--warn); }
-  .warm .shade-1 { --shade: color-mix(in oklab, var(--warn) 76%, var(--bg)); }
-  .warm .shade-2 { --shade: color-mix(in oklab, var(--warn) 58%, var(--bg)); }
-  .warm .shade-3 { --shade: color-mix(in oklab, var(--warn) 44%, var(--bg)); }
-  .warm .shade-4 { --shade: color-mix(in oklab, var(--warn) 34%, var(--bg)); }
+  /* The VMs' bands: shades of the bar's colour, or of the warning's past what Settings says, each at
+     least 3:1 on the page, dark and pale by turns so that one and the next are far apart: from the
+     lightest to the darkest there's no room for six steps of 3:1. The page's colour parts them too.
+     The same classes colour the legend's swatches. */
+  .popover { --of: var(--bar); --pale: 61%; --between: 70%; --mid: 79%; }
+  .popover.warm { --of: var(--warn); --pale: 68%; --between: 72%; --mid: 80%; }
+  .shade-0 { --shade: var(--of); }
+  .shade-1 { --shade: color-mix(in oklab, var(--of) var(--pale), var(--bg)); }
+  .shade-2 { --shade: color-mix(in oklab, var(--of) 50%, var(--fg)); }
+  .shade-3 { --shade: color-mix(in oklab, var(--of) var(--mid), var(--bg)); }
+  .shade-4 { --shade: color-mix(in oklab, var(--of) 75%, var(--fg)); }
+  .shade-5 { --shade: color-mix(in oklab, var(--of) var(--between), var(--bg)); }
+  /* The diagonals of what isn't a VM's: 3:1 on their ground. */
+  .popover { --hatch: color-mix(in oklab, var(--bar) 70%, var(--bg)); }
 
   .seg { display: flex; background: var(--track); border-radius: 7px; padding: 2px; margin-bottom: 14px; }
   .seg button {
@@ -404,7 +406,8 @@
   /* Clear of the words under it. */
   svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
   .free { fill: var(--track); }
-  .band { stroke: var(--bg); stroke-width: 0.6; transition: opacity 0.15s; }
+  /* A line of the page between one band and the next: under its own fill, and thinner over a thin band (stackChart's `gap`), so that isn't lost to it. */
+  .band { stroke: var(--bg); paint-order: stroke; transition: opacity 0.15s; }
   .band.vm { fill: var(--shade); }
   /* Wired memory is part of what isn't the VMs: everything else's hatch, crossed, not a VM's shade. */
   .band.wired { fill: url(#cross); }
@@ -440,11 +443,11 @@
   .sw { width: 9px; height: 9px; align-self: center; background: var(--shade); }
   .sw.wired {
     background:
-      repeating-linear-gradient(135deg, var(--soft) 0 2px, transparent 2px 4px),
-      repeating-linear-gradient(45deg, var(--soft) 0 2px, var(--track) 2px 4px);
+      repeating-linear-gradient(135deg, var(--hatch) 0 2px, transparent 2px 4px),
+      repeating-linear-gradient(45deg, var(--hatch) 0 2px, var(--track) 2px 4px);
   }
-  .sw.hatched { background: repeating-linear-gradient(135deg, var(--soft) 0 2px, var(--track) 2px 4px); }
-  .sw.free { background: var(--track); }
+  .sw.hatched { background: repeating-linear-gradient(135deg, var(--hatch) 0 2px, var(--track) 2px 4px); }
+  .sw.free { background: var(--track); box-shadow: inset 0 0 0 1px var(--hatch); }
   .name { font-weight: 500; font-size: 1.05rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .name.hot { color: var(--warn); }
   .other .name { color: var(--muted); }

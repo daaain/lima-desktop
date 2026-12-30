@@ -58,18 +58,20 @@ This bears on the chart question: if a row opens into its detail, the opener sho
 
 ### 6. Non-text contrast (WCAG 1.4.11, 3:1), where nothing else carries it
 
-| Mark | Light | Dark |
-| --- | --- | --- |
-| Sketch ground (the range's peak) vs page | 1.12 | 1.17 |
-| Bar track (the scale) vs page; notches on empty track | 1.24 | 1.39 |
-| Bar `.behind` (peak) and `.quiet` fill vs track | 1.65 | 2.25 |
-| Bar hot `.others` vs hot `.inside` | 2.65 | 2.89 |
-| MemoryShare VM area vs page; hot container vs VM area | 2.04; 2.96 | 3.13 ✓; 2.81 |
-| Capacity block vs track/gaps; stopped VM's fill vs block | 1.34; 1.24 | 1.63; 1.39 |
-| Popover: adjacent VM shades; wired vs everything else; last VM vs hatch | 1.2–1.8; 1.14; 1.16 | 1.3–1.7; 1.19; 1.15 |
-| Popover legend swatches (pale shades, free) vs page: the only key from row to band (also 1.4.1) | 1.2–2.0 | 1.4–2.0 |
-| uPlot min–max band vs page (min/max shown nowhere else) | 1.3 | 1.4 |
-| uPlot series told apart by hue alone (VM page) | 1.1–1.3 | 1.1 |
+**Fixed**, where telling two marks apart was the only way to know something; **left** where words beside it say it, as making every mark 3:1 would make the charts heavy.
+
+| Mark | Light | Dark |  |
+| --- | --- | --- | --- |
+| Popover legend swatches vs page: the only key from row to band by eye (also 1.4.1) | 1.2–2.0 | 1.4–2.0 | **fixed:** each shade is at least 3:1 (a browser test holds them to it); what's free has an outline |
+| Popover: adjacent VM shades; wired vs everything else; last VM vs hatch | 1.2–1.8; 1.14; 1.16 | 1.3–1.7; 1.19; 1.15 | **fixed:** dark and pale by turns, so at least 1.7 from one to the next, with a line of the page between them, which each is 3:1 against: six shades 3:1 from each other don't fit between black and white. The hatches are 3:1 on their ground, and one is crossed |
+| uPlot series told apart by hue alone (VM page) | 1.1–1.3 | 1.1 | **fixed:** solid, dashed and dotted, in the legend too |
+| uPlot min–max band vs page (min/max shown nowhere else) | 1.3 | 1.4 | **fixed** in words: the legend says the highest each average is of. The band is a little stronger; its lowest is still only drawn |
+| Bar hot `.others` vs hot `.inside` | 2.65 | 2.89 | **fixed:** a notch in the page's colour between them |
+| Sketch ground (the range's peak) vs page | 1.12 | 1.17 | left: the peak is in its card and its label |
+| Bar track (the scale) vs page; notches on empty track | 1.24 | 1.39 | left: the figure and its scale are above it |
+| Bar `.behind` (peak) and `.quiet` fill vs track | 1.65 | 2.25 | left: in the bar's card and label |
+| MemoryShare VM area vs page; hot container vs VM area | 2.04; 2.96 | 3.13 ✓; 2.81 | left: in its card |
+| Capacity block vs track/gaps; stopped VM's fill vs block | 1.34; 1.24 | 1.63; 1.39 | left: the line above names each block and its figures, by pointer and keyboard |
 
 Passing: every line, fill and dashed full-scale line against its ground; text throughout.
 
@@ -80,7 +82,7 @@ Passing: every line, fill and dashed full-scale line against its ground; text th
 3. **Tooltips for the keyboard** (**done**): anchored to the element, Escape to dismiss; disabled reasons said where a keyboard reaches them. After Tab and the arrow keys rather than on every `:focus-visible`, which a text field matches when clicked too, and which would open one wherever the app itself puts the focus. A line's opener says what's cut short in it, and nothing where it can all be read, as a tooltip under every line would tire; the rest of the hover-only text on what can't take the focus (4, above) is still open.
 4. **Charts** (**done**, but for hiding a series from the legend, which would add a Tab stop per line of every chart): the full charts, on a VM's page and in a container's detail, are stepped through by keyboard; the small ones above the bars (46 on Containers alone) are no Tab stops anywhere, a project's heading included, and say their range in their label instead: its average, its highest and its scale, less what's in words beside them. A full chart is a `role="slider"`, not a focusable picture with a polite live region: a screen reader says a slider's new value at each key without a queue of announcements building up as a key is held, passes it the arrow keys rather than keeping them for itself, and says that it can be moved. Its `aria-valuetext` is the moment, each line's value and a kill or stall marked there; only a key, the focus arriving or another range landing changes it, never a poll (but to take back "No readings"), and a moment stepped to stays put in time as new data comes in. The up and down arrows, which a slider may take, are left to scroll the page. Before it, and as its description, a sentence a line: latest, average, and highest with when (no time where it reads the same as the average: there's nothing to go and see); then the allocation and what's marked. Facts only: "rising" would be a judgement, often of noise.
 5. **Hover-linked highlights** (**done**): capacity blocks and popover rows ↔ bands get a focus equivalent, one Tab stop for each bar and one for the popover's chart (`arrowStop.svelte.ts`). A listbox rather than a slider, as VMs are separate things with names, not points on a scale. The place is kept by the VM's name as the order changes, and what a screen reader is given at the focus is held as it was on arriving, so nothing is read out at each poll; an arrow key reads the figures afresh. No tooltip for it: the line above the bar, or the row that lights, says as much. Not tried in VoiceOver yet.
-6. **Contrast:** the failing marks above, light and dark.
+6. **Contrast** (**done**): the marks nothing else spoke for, light and dark; the others are listed above with what does.
 7. **Keyboard browser tests** with each step, beside the pointer ones in `e2e-ui/ui.test.mjs`.
 
 ## VoiceOver checklist (on the Mac, in the app itself)

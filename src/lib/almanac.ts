@@ -482,6 +482,14 @@ export function chartSummary(o: {
   return said.join(' ');
 }
 
+/** An average as a full chart's legend has it, with the highest it's of where that reads differently
+ * ("2.3 cores, up to 2.4 cores"): the band's top, which is drawn too pale to go by. */
+export function averageSaid(average: number | null, highest: number | null | undefined, format: (v: number) => string): string {
+  if (average == null) return '–';
+  const said = format(average);
+  return highest == null || format(highest) === said ? said : `${said}, up to ${format(highest)}`;
+}
+
 /** One moment of a full chart: "13:32: used 3.0 GiB, peak (cgroup) 3.9 GiB; OOM node", its ends
  * said as such ("Latest, 13:32: …"), so it's known there's nothing further that way. A line's
  * `highest` over the range, given where it was, is said beside the moment's average, or it would
