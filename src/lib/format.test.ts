@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { age, bytes, decimalBytes, prunedText, shortId, uptime } from './format';
+import { age, bytes, decimalBytes, moment, prunedText, shortId, uptime } from './format';
 
 describe('decimalBytes', () => {
   it('says a size in powers of 1000, as Finder does', () => {
@@ -12,6 +12,19 @@ describe('decimalBytes', () => {
   });
   it('differs from the binary units the rest of the app says', () => {
     expect(bytes(994.66e9)).toBe('926.3 GiB');
+  });
+});
+
+describe('moment', () => {
+  it('is a date with its year and a time', () => {
+    // "," or " at " between them, by the engine's own idea of British English.
+    expect(moment(new Date(2026, 10, 10, 14, 27).getTime())).toMatch(/^10 Nov 2026(,| at) 14:27$/);
+    // As a guest writes one, with its own offset; said in this computer's time, wherever the test runs.
+    expect(moment('2026-11-01T12:00:00+01:00')).toBe(moment(Date.UTC(2026, 10, 1, 11)));
+  });
+  it('is nothing for what is no date', () => {
+    expect(moment('soon')).toBeNull();
+    expect(moment(NaN)).toBeNull();
   });
 });
 

@@ -113,3 +113,10 @@ export function cpuLabel(mc: number): string {
   if (mc < 1000) return `${Math.round(mc)} m`;
   return `${(mc / 1000).toFixed(mc % 1000 === 0 ? 0 : 1)} cores`;
 }
+
+/** A date and time ("10 Nov 2026, 14:27"), from ms or what a guest gave for one; null for what is no date. */
+export function moment(at: number | string): string | null {
+  const d = new Date(at);
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+}

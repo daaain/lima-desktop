@@ -14,10 +14,13 @@
   import { unfold } from './motion';
   import { closeOnEscape, closeToOpener } from './opener';
 
-  let { detail, vm, id, title, onclose }: {
+  let { detail, vm, id, title, about = [], onclose }: {
     /** Its element's id, which its line's `aria-controls` names (opener.ts). */
     detail: string;
-    vm: string; id: string; title: string; onclose: () => void;
+    vm: string; id: string; title: string;
+    /** What else there is to say of the image, a line each, under its name. */
+    about?: string[];
+    onclose: () => void;
   } = $props();
 
   const uid = $props.id();
@@ -64,6 +67,7 @@
     {/if}
     <button onclick={() => closeToOpener(detail, onclose)} aria-label="Close">✕</button>
   </div>
+  {#if about.length}<div class="about num">{#each about as line, i (i)}<p class="note"><bdi>{line}</bdi></p>{/each}</div>{/if}
   {#if error}
     <p class="error">{error}</p>
   {:else if layers == null}
@@ -91,7 +95,8 @@
               <span class="label">config</span>
             {/if}
           </span>
-          <code title={visible(l.createdBy)}><bdi>{visible(instruction(l.createdBy)) || '(not recorded)'}</bdi></code>
+          <!-- All of a long one once its layer is open. -->
+          <code class:whole={layer != null && !!open[layer]} title={visible(l.createdBy)}><bdi>{visible(instruction(l.createdBy)) || '(not recorded)'}</bdi></code>
           <span class="when label" title={l.created ? new Date(l.created * 1000).toLocaleString('en-GB') : "The image doesn't record when"}>
             {l.created ? age(l.created) : '–'}{#if l.id}<br /><span title={l.id}>{shortId(l.id)}</span>{/if}
           </span>
@@ -135,6 +140,9 @@
     white-space: pre-wrap; overflow-wrap: anywhere;
     display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
   }
+  .about { display: grid; gap: 0.15rem; }
+  .about p { overflow-wrap: anywhere; }
+  code.whole { display: block; }
   .config code { color: var(--muted); }
   .when { text-align: right; }
   .aside { grid-column: 2 / -1; }

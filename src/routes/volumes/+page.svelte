@@ -11,7 +11,7 @@
   import { measured } from '$lib/measured.svelte';
   import { podmanScope } from '$lib/perVm';
   import { volumes } from '$lib/podmanLists.svelte';
-  import { filterVolumes, volumeRows, type VolumeRow } from '$lib/volumes';
+  import { filterVolumes, volumeAbout, volumeRows, type VolumeRow } from '$lib/volumes';
   import { withParam } from '$lib/url';
   import GroupHead, { type Said } from '$lib/GroupHead.svelte';
   import { vmFolds } from '$lib/folds.svelte';
@@ -203,12 +203,13 @@
               {@const u = usageOf(row)}
               {@const disk = g.live ? gauges(g.live).disk.size : undefined}
               {@const key = `${row.vm}/${row.v.name}`}
+              {@const placed = volumeAbout(row.v)}
               {@const detail = detailId(`${row.vm}/${lineKeys[i]}`)}
               <!-- svelte-ignore a11y_no_static_element_interactions -->
               <div data-line animate:glide onkeydown={(e) => open[key] && closeOnEscape(e, detail, () => toggle(key))}>
                 <ItemLine selected={!!open[key]} controls={detail} onselect={() => toggle(key)} title={visible(row.v.name)}
                   second={`created ${age(row.created)}${row.v.driver !== 'local' ? ` · ${row.v.driver} driver` : ''}`}
-                  secondTitle={`In the VM at ${row.v.mountpoint}; created ${new Date(row.v.createdAt).toLocaleString('en-GB')}`}
+                  secondTitle={placed.lead + placed.path + placed.rest}
                   size={u?.size} {scale} sizeLabel={u ? diskShare(u.size, disk) : 'not measured'}
                   used={usedOf(row)} usedText={usedText(row)}
                   removable={(u?.users ?? 0) === 0 && removing !== `${row.vm}/${row.v.name}`}
@@ -218,7 +219,9 @@
                 </ItemLine>
                 {#if open[key]}
                   <div transition:unfold>
-                    <Files id={detail} vm={row.vm} source={{ kind: 'volume', name: row.v.name }} label={row.v.name} onclose={() => toggle(key)} />
+                    <Files id={detail} vm={row.vm} source={{ kind: 'volume', name: row.v.name }} label={row.v.name} onclose={() => toggle(key)}>
+                      {#snippet about()}{placed.lead}{#if placed.path}<code><bdi>{placed.path}</bdi></code>{/if}{placed.rest}{/snippet}
+                    </Files>
                   </div>
                 {/if}
               </div>

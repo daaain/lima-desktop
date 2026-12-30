@@ -1,7 +1,7 @@
 // The Images view: one row per tag, per VM.
 import type { Image, Snapshot } from './api';
 import { list } from './almanac';
-import { bytes, shortId } from './format';
+import { bytes, moment, shortId } from './format';
 import { matches } from './search';
 import { visible } from './visible';
 
@@ -147,6 +147,19 @@ export function freesLabel(r: Removal | undefined, size: number, otherTags: numb
   if (otherTags > 0) return 'frees nothing';
   if (whole(r, size)) return 'frees all of it';
   return `frees ${bytes(r.frees)}${r.atLeast ? '+' : ''}`;
+}
+
+/**
+ * What an image's detail says under its name, a line each: only what its line, just above, can't.
+ * So the day it was built, which that says roughly; what uses it where there are several, as it may
+ * have no room for them; and what removing it frees (`freesTitle`), unless its label has said it all.
+ */
+export function imageAbout(o: { created: number; users: string[]; r?: Removal; size: number; otherTags: string[] }): string[] {
+  const built = o.created ? moment(o.created * 1000) : null;
+  const first = built ? `Built ${built}` : "The image doesn't record when it was built";
+  const lines = [o.users.length > 1 ? `${first} · used by ${o.users.join(', ')}` : first];
+  if (o.r && (o.otherTags.length || o.r.alongside || !whole(o.r, o.size))) lines.push(freesTitle(o.r, o.size, o.otherTags).replaceAll('\n', ' '));
+  return lines;
 }
 
 /** The label's tooltip: what removing frees, what goes with it, and what keeps the rest. */

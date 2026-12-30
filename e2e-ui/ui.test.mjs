@@ -4107,6 +4107,47 @@ test('Past three quarters, a notch parts a VM\'s containers from its other proce
   await close();
 });
 
+test('What an image\'s or a volume\'s line only says on hover is in the detail it opens, for the keyboard and a screen reader', async () => {
+  const long = `/bin/sh -c ${Array.from({ length: 60 }, (_, i) => `echo step-${i} >> /tmp/setup.log`).join(' && ')}`;
+  const { page, errors, close } = await open('/volumes', {
+    init: `window.__fakeAnswer = (cmd, args, answer) => cmd !== 'image_history' ? answer
+      : Promise.resolve(answer).then((steps) => steps.map((s, i) => i === steps.findIndex((x) => x.size > 0) ? { ...s, createdBy: ${JSON.stringify(long)} } : s));`,
+  });
+  // Waited for, as a detail still unfolding has no text to give (`still`).
+  const says = (detail, text) => detail.filter({ hasText: text }).waitFor();
+  const opened = async (name) => {
+    const who = page.locator('.line', { hasText: name }).first().locator('button.who');
+    await who.focus();
+    await page.keyboard.press('Enter');
+    const detail = page.locator('section.detail').first();
+    await detail.waitFor();
+    await still(page);
+    return detail;
+  };
+  await volumesMeasured(page);
+  const volume = await opened('atlas_pgdata');
+  await says(volume, /In the VM at \/var\/lib\/containers\/storage\/volumes\/atlas_pgdata\/_data · created 1 Nov 2026(,| at) 14:30/);
+
+  await page.getByRole('link', { name: 'Images' }).click();
+  await volume.waitFor({ state: 'detached' });
+  await page.getByRole('button', { name: 'Measure again' }).waitFor();
+  const image = await opened('warehouse-emulator:0.6.6');
+  // Not what uses it: the line names the one container.
+  await says(image, /Built 5 Oct 2026(,| at) 14:30\s*Removing it frees 254\.0 MiB\. The other 1\.4 GiB is in layers it shares/);
+  // A step's command is cut short after four lines, until its layer is open.
+  const step = image.locator('.step', { hasText: 'step-0' });
+  const cut = () => step.locator('code').evaluate((el) => el.scrollHeight > el.clientHeight + 1);
+  await step.waitFor();
+  await still(page);
+  assert.equal(await cut(), true);
+  await step.focus();
+  await page.keyboard.press('Enter');
+  await image.locator('.files .entries').waitFor();
+  assert.equal(await cut(), false);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
 test('The full-window log gives focus back to its Full window button as it closes, by Escape or its own button', async () => {
   const { page, errors, close } = await open('/containers');
   const line = page.locator('.line', { has: page.locator('.name', { hasText: /^frontend/ }) }).first();
