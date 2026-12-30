@@ -9,17 +9,20 @@ import {
 const out = (line: string): RawLogLine => ({ stream: 'stdout', line });
 const raw = (text: string) => text.split('\n').filter(Boolean).map(out);
 
+/** A stamp as podman writes one, of a time on this computer's clock in November 2026: the days shown are its own, so a test of them holds in any time zone. */
+const stamp = (day: number, h: number, m = 0, s = 0) => new Date(2026, 10, day, h, m, s).toISOString().replace('.000Z', 'Z');
+
 describe('logLines', () => {
   it("splits podman's time from each line and says the day where it changes", () => {
-    // Midday, so the days are the same in any timezone within 11 hours of UTC.
-    const lines = logLines(raw('2026-11-09T12:00:58.123456789Z late\n2026-11-10T12:00:01Z early\n2026-11-10T12:00:02+00:00 again'));
+    const late = stamp(9, 23, 59, 58);
+    const lines = logLines(raw(`${late.replace('Z', '.123456789Z')} late\n${stamp(10, 0, 0, 1)} early\n${stamp(10, 0, 0, 2).replace('Z', '+00:00')} again`));
     expect(lines.map((l) => [l.text, l.day])).toEqual([
       ['late', 'Monday 9 November'],
       ['early', 'Tuesday 10 November'],
       ['again', undefined],
     ]);
-    expect(lines[0].at).toBe(Date.parse('2026-11-09T12:00:58.123Z'));
-    expect(logTime(lines[1].at!)).toMatch(/^\d\d:00:01$/);
+    expect(lines[0].at).toBe(Date.parse(late) + 123);
+    expect(logTime(lines[1].at!)).toBe('00:00:01');
   });
   it('keeps a line without a time whole, and drops terminal colours', () => {
     expect(logLines([{ stream: null, line: '\x1b[32mready\x1b[0m on :8080' }])).toEqual([{ at: null, text: 'ready on :8080', stream: null, level: null }]);
@@ -163,10 +166,10 @@ describe('search', () => {
 
 describe('filterLog', () => {
   const lines: LogLine[] = logLines([
-    { stream: 'stdout', line: '2026-11-09T12:00:00Z INFO started' },
-    { stream: 'stderr', line: '2026-11-09T12:30:00Z WARN slow query' },
-    { stream: 'stdout', line: '2026-11-10T12:00:00Z GET /items 200' },
-    { stream: 'stderr', line: '2026-11-10T12:05:00Z ERROR query failed' },
+    { stream: 'stdout', line: `${stamp(9, 12)} INFO started` },
+    { stream: 'stderr', line: `${stamp(9, 12, 30)} WARN slow query` },
+    { stream: 'stdout', line: `${stamp(10, 12)} GET /items 200` },
+    { stream: 'stderr', line: `${stamp(10, 12, 5)} ERROR query failed` },
   ]);
   const tokens = lines.map((l) => tokenize(l.text));
   const f = (o: Partial<LogFilter>) => filterLog(lines, (n) => tokens[n], { query: '', levels: new Set(), streams: new Set(), since: null, ...o });
@@ -180,7 +183,7 @@ describe('filterLog', () => {
     expect(f({ levels: new Set(['error', 'warn']) }).map((s) => s.n)).toEqual([1, 3]);
     expect(f({ levels: new Set(['none']) }).map((s) => s.n)).toEqual([2]);
     expect(f({ streams: new Set(['stderr']) }).map((s) => s.n)).toEqual([1, 3]);
-    const since = f({ since: Date.parse('2026-11-10T12:01:00Z') });
+    const since = f({ since: Date.parse(stamp(10, 12, 1)) });
     expect(since.map((s) => [s.n, s.day])).toEqual([[3, 'Tuesday 10 November']]);
   });
   it('counts the levels and streams', () => {
