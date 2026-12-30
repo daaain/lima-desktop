@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Volume } from './api';
-import { filterVolumes, volumeRows, volumeUsage } from './volumes';
+import { filterVolumes, volumeAbout, volumeRows, volumeUsage } from './volumes';
+import { visible } from './visible';
 
 const vol = (name: string): Volume => ({ name, driver: 'local', mountpoint: `/v/${name}/_data`, createdAt: '2026-11-09T15:52:27.6Z' });
 
@@ -12,6 +13,27 @@ describe('volumeUsage', () => {
   it('is empty when df has no volumes', () => {
     expect(volumeUsage({ Volumes: null }).size).toBe(0);
     expect(volumeUsage({}).size).toBe(0);
+  });
+});
+
+describe('volumeAbout', () => {
+  const said = (o: Partial<Volume>) => {
+    const { lead, path, rest } = volumeAbout({ ...vol('db'), createdAt: new Date(2026, 10, 1, 14, 30).toISOString(), ...o });
+    return lead + path + rest;
+  };
+  it('says where it is in the VM and when it was created', () => {
+    expect(said({})).toMatch(/^In the VM at \/v\/db\/_data · created 1 Nov 2026(,| at) 14:30$/);
+  });
+  it('gives the path apart, with what would not show in it spelt out', () => {
+    expect(volumeAbout({ ...vol('db'), mountpoint: '/v/a\u202eb' }).path).toBe(visible('/v/a\u202eb'));
+    expect(visible('/v/a\u202eb')).not.toContain('\u202e');
+  });
+  it("says so where podman doesn't say where it is", () => {
+    expect(said({ mountpoint: '' })).toMatch(/^podman doesn't say where in the VM it is · created 1 Nov 2026/);
+  });
+  it('leaves out a creation date it has none of, or can make nothing of', () => {
+    expect(said({ createdAt: '' })).toBe('In the VM at /v/db/_data');
+    expect(said({ createdAt: 'soon' })).toBe('In the VM at /v/db/_data');
   });
 });
 

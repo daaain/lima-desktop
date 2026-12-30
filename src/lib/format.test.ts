@@ -19,7 +19,8 @@ describe('moment', () => {
   it('is a date with its year and a time', () => {
     // "," or " at " between them, by the engine's own idea of British English.
     expect(moment(new Date(2026, 10, 10, 14, 27).getTime())).toMatch(/^10 Nov 2026(,| at) 14:27$/);
-    expect(moment('2026-11-01T12:00:00+01:00')).toMatch(/^1 Nov 2026/);
+    // As a guest writes one, with its own offset; said in this computer's time, wherever the test runs.
+    expect(moment('2026-11-01T12:00:00+01:00')).toBe(moment(Date.UTC(2026, 10, 1, 11)));
   });
   it('is nothing for what is no date', () => {
     expect(moment('soon')).toBeNull();
