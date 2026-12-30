@@ -8,7 +8,7 @@
   import Guarded from '$lib/Guarded.svelte';
   import { visible } from '$lib/visible';
   import { countWord, gauges, holdsSentence, unusedHeadline, unusedLede } from '$lib/almanac';
-  import { danglingCount, filterImages, freesLabel, freesTitle, imageRows, imageUsers, inUse, listedImages, removal, splitReference, type ImageRow, type Removal } from '$lib/images';
+  import { danglingCount, filterImages, freesLabel, freesTitle, imageAbout, imageRows, imageUsers, inUse, listedImages, removal, splitReference, type ImageRow, type Removal } from '$lib/images';
   import { measured } from '$lib/measured.svelte';
   import { podmanScope } from '$lib/perVm';
   import { images } from '$lib/podmanLists.svelte';
@@ -238,7 +238,8 @@
                 </ItemLine>
                 {#if open[key]}
                   <div transition:unfold>
-                    <ImageLayers {detail} vm={row.vm} id={row.id} title={row.tagged ? visible(row.name) : `untagged ${shortId(row.id)}`} onclose={() => toggle(key)} />
+                    <ImageLayers {detail} vm={row.vm} id={row.id} title={row.tagged ? visible(row.name) : `untagged ${shortId(row.id)}`}
+                      about={imageAbout(row.created, h?.users ?? [], r && freesTitle(r, row.size, otherTags))} onclose={() => toggle(key)} />
                   </div>
                 {/if}
               </div>

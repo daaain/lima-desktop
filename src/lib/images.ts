@@ -1,7 +1,7 @@
 // The Images view: one row per tag, per VM.
 import type { Image, Snapshot } from './api';
 import { list } from './almanac';
-import { bytes, shortId } from './format';
+import { bytes, moment, shortId } from './format';
 import { matches } from './search';
 import { visible } from './visible';
 
@@ -147,6 +147,13 @@ export function freesLabel(r: Removal | undefined, size: number, otherTags: numb
   if (otherTags > 0) return 'frees nothing';
   if (whole(r, size)) return 'frees all of it';
   return `frees ${bytes(r.frees)}${r.atLeast ? '+' : ''}`;
+}
+
+/** What an image's detail says under its name, a line each: when it was built and what uses it, then what removing it frees (`freesTitle`). */
+export function imageAbout(created: number, users: string[], frees: string | undefined): string[] {
+  const built = created ? moment(created * 1000) : null;
+  const first = built ? `Built ${built}` : "The image doesn't record when it was built";
+  return [users.length ? `${first} · used by ${users.join(', ')}` : first, ...(frees ? [frees.replaceAll('\n', ' ')] : [])];
 }
 
 /** The label's tooltip: what removing frees, what goes with it, and what keeps the rest. */

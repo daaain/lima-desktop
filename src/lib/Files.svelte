@@ -3,7 +3,7 @@
   // directory at a time, and the start of a file. Read-only, over Lima's ssh (guest_files.rs):
   // nothing here can change what's there. Inset, it sits inside another detail (a layer's, under
   // its step) and leaves closing to it.
-  import { onMount, tick } from 'svelte';
+  import { onMount, tick, type Snippet } from 'svelte';
   import { api, type FileListing, type FilePeek, type FileSource } from './api';
   import { age, bytes } from './format';
   import Guarded from './Guarded.svelte';
@@ -11,12 +11,14 @@
   import { visible } from './visible';
   import { closeToOpener } from './opener';
 
-  let { id, vm, source, label, onclose, inset = false }: {
+  let { id, vm, source, label, about, onclose, inset = false }: {
     /** Its id, which its line's `aria-controls` names (opener.ts); given with `onclose`. */
     id?: string;
     vm: string; source: FileSource;
     /** The folder's name, at the head of the path. */
     label: string;
+    /** What else there is to say of the folder, under its name. */
+    about?: Snippet;
     onclose?: () => void; inset?: boolean;
   } = $props();
 
@@ -120,6 +122,7 @@
     {#if peek}<button onclick={() => open(crumbs.slice(0, -1).map((c) => c.part).join('/'))}>Back to the folder</button>{/if}
     {#if onclose}<button onclick={() => (id ? closeToOpener(id, onclose) : onclose())} aria-label="Close">✕</button>{/if}
   </div>
+  {#if about}<p class="note about num">{@render about()}</p>{/if}
   {#if error}<p class="error">{error}</p>{/if}
 
   <Guarded said="Something in this folder couldn't be drawn." retry={peek ?? listing}>
@@ -177,6 +180,8 @@
   .head > button { height: 1.9rem; padding: 0 0.8rem; font-size: 0.82rem; }
   .spacer { flex: 1; }
   .muted { color: var(--muted); font-size: 0.8rem; }
+  /* A path may have nowhere of its own to break. */
+  .about { min-width: 0; overflow-wrap: anywhere; }
   .path { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0.25rem; font-size: 1.35rem; font-weight: 600; min-width: 0; }
   .crumb { all: unset; cursor: pointer; color: var(--accent); overflow-wrap: anywhere; }
   .crumb:hover:not(:disabled) { text-decoration: underline; }

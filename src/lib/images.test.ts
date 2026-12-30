@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Image } from './api';
-import { danglingCount, filterImages, freesLabel, freesTitle, imageOwnSizes, imageRows, imageUsers, inUse, instruction, listedImages, removal, splitReference } from './images';
+import { danglingCount, filterImages, freesLabel, freesTitle, imageAbout, imageOwnSizes, imageRows, imageUsers, inUse, instruction, listedImages, removal, splitReference } from './images';
 import { container, snapshot, vm } from './testing';
 
 const img = (o: Partial<Image>): Image => ({ id: 'i', tags: [], created: 1_700_000_000, size: 100, containers: 0, parent: null, intermediate: false, ...o });
@@ -177,6 +177,22 @@ describe('freesLabel', () => {
   });
   it('says the size is shared until measured', () => {
     expect(freesLabel(undefined, 840 * MiB, 0)).toBe('with shared layers');
+  });
+});
+
+describe('imageAbout', () => {
+  const built = new Date(2026, 9, 5, 14, 30).getTime() / 1000;
+  it('says when it was built, what uses it and what removing it frees', () => {
+    const [first, ...rest] = imageAbout(built, ['web', 'worker'], 'Removing it only untags it.\nIt has other tags.');
+    expect(first).toMatch(/^Built 5 Oct 2026(,| at) 14:30 · used by web, worker$/);
+    expect(rest).toEqual(['Removing it only untags it. It has other tags.']);
+  });
+  it('leaves out what uses it and what it frees where neither is known', () => {
+    expect(imageAbout(built, [], undefined)).toEqual([expect.stringMatching(/14:30$/)]);
+  });
+  it('says there is no date for none, and for one no calendar has', () => {
+    expect(imageAbout(0, [], undefined)).toEqual(["The image doesn't record when it was built"]);
+    expect(imageAbout(1e18, ['web'], undefined)).toEqual(["The image doesn't record when it was built · used by web"]);
   });
 });
 

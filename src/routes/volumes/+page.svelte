@@ -3,7 +3,7 @@
   import { page } from '$app/state';
   import { live } from '$lib/live.svelte';
   import { api } from '$lib/api';
-  import { age, bytes } from '$lib/format';
+  import { age, bytes, moment } from '$lib/format';
   import { distinctKeys } from '$lib/keys';
   import Guarded from '$lib/Guarded.svelte';
   import { visible } from '$lib/visible';
@@ -218,7 +218,11 @@
                 </ItemLine>
                 {#if open[key]}
                   <div transition:unfold>
-                    <Files id={detail} vm={row.vm} source={{ kind: 'volume', name: row.v.name }} label={row.v.name} onclose={() => toggle(key)} />
+                    <Files id={detail} vm={row.vm} source={{ kind: 'volume', name: row.v.name }} label={row.v.name} onclose={() => toggle(key)}>
+                      {#snippet about()}
+                        In the VM at <code><bdi>{visible(row.v.mountpoint)}</bdi></code>{#if moment(row.v.createdAt)}{' · '}created {moment(row.v.createdAt)}{/if}
+                      {/snippet}
+                    </Files>
                   </div>
                 {/if}
               </div>
