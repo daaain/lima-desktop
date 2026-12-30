@@ -1,6 +1,6 @@
 <script lang="ts">
   import { api, type ContainerLive } from './api';
-  import { bytes, cores, cpuLabel, moment } from './format';
+  import { bytes, cores, cpuLabel } from './format';
   import { visible } from './visible';
   import { band, ownLimit, selfMemory } from './almanac';
   import { charted } from './charted.svelte';
@@ -59,7 +59,6 @@
       <!-- A place to put the focus on (from an OOM kill, `vm/[name]`), not a Tab stop. -->
       <h3 class="serif" tabindex="-1"><bdi>{name}</bdi></h3>
       <span class="muted image"><bdi>{image}</bdi></span>
-      {#if c.startedAt && moment(c.startedAt * 1000)}<span class="muted num">· started {moment(c.startedAt * 1000)}</span>{/if}
     </div>
     <div class="tabs" role="tablist" aria-label="Container">
       {#each TABS as t}

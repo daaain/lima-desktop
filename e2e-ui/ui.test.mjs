@@ -4107,7 +4107,7 @@ test('Past three quarters, a notch parts a VM\'s containers from its other proce
   await close();
 });
 
-test('What a line only says on hover is in the detail it opens, for the keyboard and a screen reader', async () => {
+test('What an image\'s or a volume\'s line only says on hover is in the detail it opens, for the keyboard and a screen reader', async () => {
   const long = `/bin/sh -c ${Array.from({ length: 60 }, (_, i) => `echo step-${i} >> /tmp/setup.log`).join(' && ')}`;
   const { page, errors, close } = await open('/volumes', {
     init: `window.__fakeAnswer = (cmd, args, answer) => cmd !== 'image_history' ? answer
@@ -4132,7 +4132,8 @@ test('What a line only says on hover is in the detail it opens, for the keyboard
   await volume.waitFor({ state: 'detached' });
   await page.getByRole('button', { name: 'Measure again' }).waitFor();
   const image = await opened('warehouse-emulator:0.6.6');
-  await says(image, /Built 5 Oct 2026(,| at) 14:30 · used by warehouse\s*Removing it frees 254\.0 MiB\. The other 1\.4 GiB is in layers it shares/);
+  // Not what uses it: the line names the one container.
+  await says(image, /Built 5 Oct 2026(,| at) 14:30\s*Removing it frees 254\.0 MiB\. The other 1\.4 GiB is in layers it shares/);
   // A step's command is cut short after four lines, until its layer is open.
   const step = image.locator('.step', { hasText: 'step-0' });
   const cut = () => step.locator('code').evaluate((el) => el.scrollHeight > el.clientHeight + 1);
@@ -4143,11 +4144,6 @@ test('What a line only says on hover is in the detail it opens, for the keyboard
   await page.keyboard.press('Enter');
   await image.locator('.files .entries').waitFor();
   assert.equal(await cut(), false);
-
-  await page.getByRole('link', { name: 'Containers' }).click();
-  await image.waitFor({ state: 'detached' });
-  const container = await opened('warehouse');
-  await says(container, /atlas-warehouse-1\s*ghcr\.io\/example\/warehouse-emulator:0\.6\.6\s*· started 10 Nov 2026(,| at) 14:27/);
   assert.deepEqual(errors, []);
   await close();
 });

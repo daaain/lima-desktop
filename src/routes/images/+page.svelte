@@ -239,7 +239,7 @@
                 {#if open[key]}
                   <div transition:unfold>
                     <ImageLayers {detail} vm={row.vm} id={row.id} title={row.tagged ? visible(row.name) : `untagged ${shortId(row.id)}`}
-                      about={imageAbout(row.created, h?.users ?? [], r && freesTitle(r, row.size, otherTags))} onclose={() => toggle(key)} />
+                      about={imageAbout({ created: row.created, users: h?.users ?? [], r, size: row.size, otherTags })} onclose={() => toggle(key)} />
                   </div>
                 {/if}
               </div>

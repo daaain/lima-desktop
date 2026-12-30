@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Image } from './api';
-import { danglingCount, filterImages, freesLabel, freesTitle, imageAbout, imageOwnSizes, imageRows, imageUsers, inUse, instruction, listedImages, removal, splitReference } from './images';
+import { danglingCount, filterImages, freesLabel, freesTitle, imageAbout, imageOwnSizes, imageRows, imageUsers, inUse, instruction, listedImages, removal, splitReference, type Removal } from './images';
 import { container, snapshot, vm } from './testing';
 
 const img = (o: Partial<Image>): Image => ({ id: 'i', tags: [], created: 1_700_000_000, size: 100, containers: 0, parent: null, intermediate: false, ...o });
@@ -182,17 +182,29 @@ describe('freesLabel', () => {
 
 describe('imageAbout', () => {
   const built = new Date(2026, 9, 5, 14, 30).getTime() / 1000;
-  it('says when it was built, what uses it and what removing it frees', () => {
-    const [first, ...rest] = imageAbout(built, ['web', 'worker'], 'Removing it only untags it.\nIt has other tags.');
-    expect(first).toMatch(/^Built 5 Oct 2026(,| at) 14:30 · used by web, worker$/);
-    expect(rest).toEqual(['Removing it only untags it. It has other tags.']);
-  });
-  it('leaves out what uses it and what it frees where neither is known', () => {
-    expect(imageAbout(built, [], undefined)).toEqual([expect.stringMatching(/14:30$/)]);
+  const part = { frees: 150 * MiB, atLeast: false, alongside: 0, sharers: [] };
+  const all = { ...part, frees: 250 * MiB };
+  const about = (o: { created?: number; users?: string[]; r?: Removal; otherTags?: string[] } = {}) =>
+    imageAbout({ created: built, users: [], size: 250 * MiB, otherTags: [], ...o });
+  it('says when it was built, which the line only says roughly', () => {
+    expect(about()).toEqual([expect.stringMatching(/^Built 5 Oct 2026(,| at) 14:30$/)]);
   });
   it('says there is no date for none, and for one no calendar has', () => {
-    expect(imageAbout(0, [], undefined)).toEqual(["The image doesn't record when it was built"]);
-    expect(imageAbout(1e18, ['web'], undefined)).toEqual(["The image doesn't record when it was built · used by web"]);
+    expect(about({ created: 0 })).toEqual(["The image doesn't record when it was built"]);
+    expect(about({ created: 1e18 })).toEqual(["The image doesn't record when it was built"]);
+  });
+  it('names what uses it only where there are several, as the line has room for one', () => {
+    expect(about({ users: ['web'] })).toEqual(about());
+    expect(about({ users: ['web', 'worker'] })[0]).toMatch(/14:30 · used by web, worker$/);
+  });
+  it('says what removing it frees, on one line, where that is more than the line says', () => {
+    expect(about({ r: part }).slice(1)).toEqual(['Removing it frees 150.0 MiB. The other 100.0 MiB is in layers it shares with other images.']);
+    expect(about({ r: { ...all, alongside: 1 } })[1]).toMatch(/^Removing it frees all of its 250\.0 MiB, with the build-cache image/);
+    expect(about({ r: all, otherTags: ['a:1'] })[1]).toMatch(/^It has another tag, a:1: removing this one only untags it\./);
+  });
+  it("leaves out that it frees all of it, which is the line's label", () => {
+    expect(freesLabel(all, 250 * MiB, 0)).toBe('frees all of it');
+    expect(about({ r: all })).toEqual(about());
   });
 });
 
